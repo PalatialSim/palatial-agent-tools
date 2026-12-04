@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { progressUpload } from './upload-progress.js';
 import { agentFileMaxBytes, assertAgentFileSize } from './agent-file-limits.js';
 export { agentFileMaxBytes } from './agent-file-limits.js';
-import { assertLocalPath, assertPublicHttpsUrl, digestHandle, digestRegularFile, openRegularFile, readCappedRegularFile, resolveOutputDirectory, assertResolvedDirectory } from './input-guards.js';
+import { assertLocalPath, assertPublicHttpsUrl, digestHandle, openRegularFile, readCappedRegularFile, resolveOutputDirectory, assertResolvedDirectory } from './input-guards.js';
 import { agentTurnRoute, agentTurnBudget, sendJsonTurn, sendMultipartTurn, mayTurnSend, turnRefusal, outcomeUnknown } from './agent-turn.js';
 import { PalatialApiError } from './client.js';
 export { agentTurnRoute } from './agent-turn.js';
@@ -17,11 +17,40 @@ export const agentSourceUploadSchema = z.object({
 const extensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.glb', '.gltf', '.obj', '.stl', '.ply', '.fbx', '.dae', '.3ds', '.step', '.stp', '.iges', '.igs', '.usd', '.usdz', '.mp4', '.mov', '.pdf', '.txt']);
 const mimeTypes = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.mp4', 'video/mp4'], ['.mov', 'video/quicktime'], ['.glb', 'model/gltf-binary'], ['.pdf', 'application/pdf'], ['.txt', 'text/plain']]);
 const multipartMaxBytes = 64 * 1024 ** 2;
+const sourcePartBytes = 8 * 1024 ** 2;
 // Legacy receipts can include the full 12 MiB inline budget encoded as base64.
 const intentReceiptMaxBytes = 20 * 1024 ** 2;
 
+function hasUploadIdentity(upload, assetId) {
+  return typeof upload?.key === 'string' && upload.key.startsWith(`uploads/projects/${assetId}/uploads/`) &&
+    typeof upload.uploadId === 'string' && !!upload.uploadId &&
+    typeof upload.completionToken === 'string' && !!upload.completionToken;
+}
+
+function assertUploadCheckpoint(checkpoint, assetId, source) {
+  if (!source || !hasUploadIdentity(checkpoint, assetId) || checkpoint.filename !== path.basename(source.path) ||
+      checkpoint.size !== source.size || checkpoint.digest !== source.sha256 ||
+      !Array.isArray(checkpoint.parts) || checkpoint.parts.length > Math.ceil(source.size / sourcePartBytes) ||
+      checkpoint.parts.some((part, index) => part?.partNumber !== index + 1 || typeof part.eTag !== 'string' || !part.eTag)) {
+    throw new Error('Saved source upload does not match this request. Inspect the original receipt before retrying.');
+  }
+}
+
+async function hashSourceParts(handle, size) {
+  const full = createHash('sha256');
+  const partHashes = [];
+  for (let offset = 0; offset < size; offset += sourcePartBytes) {
+    const buffer = Buffer.alloc(Math.min(sourcePartBytes, size - offset));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+    if (bytesRead !== buffer.length) throw new Error('Source file changed during upload.');
+    full.update(buffer);
+    partHashes.push(createHash('sha256').update(buffer).digest('hex'));
+  }
+  return { digest: full.digest('hex'), partHashes };
+}
+
 /** Transport bytes only: the server owns source admission and the Agent owns intent. */
-export async function uploadAgentSource(client, input) {
+export async function uploadAgentSource(client, input, { source, checkpoint, saveCheckpoint } = {}) {
   const p = agentSourceUploadSchema.parse(input);
   assertLocalPath(p.file_path);
   const ext = path.extname(p.file_path).toLowerCase();
@@ -32,21 +61,26 @@ export async function uploadAgentSource(client, input) {
   try {
     const bytes = opened.info.size;
     assertAgentFileSize({ originalName: filename, sizeBytes: bytes });
-    const digest = await digestHandle(opened.handle, bytes);
+    const { digest, partHashes } = await hashSourceParts(opened.handle, bytes);
+    if (source && (source.sha256 !== digest || source.size !== bytes)) throw new Error('A source changed before upload.');
     const route = `agent/assets/${p.asset_id}/sources`;
-    const upload = await client.request(`${route}/init`, { method: 'POST', structuredErrors: true, body: { fileName: filename, sizeBytes: bytes } });
-    if (typeof upload.key !== 'string' || !upload.key.startsWith(`uploads/projects/${p.asset_id}/uploads/`) ||
-        typeof upload.uploadId !== 'string' || !upload.uploadId || typeof upload.completionToken !== 'string' || !upload.completionToken) throw new Error('Invalid source upload receipt. Inspect the project before retrying.');
-    const parts = [];
-    const chunkSize = 8 * 1024 ** 2;
-    for (let offset = 0, partNumber = 1; offset < bytes; offset += chunkSize, partNumber++) {
+    if (checkpoint !== undefined) assertUploadCheckpoint(checkpoint, p.asset_id, { path: p.file_path, size: bytes, sha256: digest });
+    const upload = checkpoint ?? await client.request(`${route}/init`, { method: 'POST', structuredErrors: true, body: { fileName: filename, sizeBytes: bytes } });
+    if (!hasUploadIdentity(upload, p.asset_id)) throw new Error('Invalid source upload receipt. Inspect the project before retrying.');
+    const parts = checkpoint?.parts ?? [];
+    const progress = { key: upload.key, uploadId: upload.uploadId, completionToken: upload.completionToken, filename, size: bytes, digest, parts };
+    if (!checkpoint && saveCheckpoint) await saveCheckpoint(progress);
+    for (let partNumber = parts.length + 1; partNumber <= partHashes.length; partNumber++) {
+      const offset = (partNumber - 1) * sourcePartBytes;
       const signed = await client.request(`${route}/sign-parts`, { method: 'POST', structuredErrors: true, body: { key: upload.key, uploadId: upload.uploadId, partNumbers: [partNumber] } });
       if (!Array.isArray(signed.signedUrls) || signed.signedUrls.length !== 1) throw new Error('Invalid source upload part receipt.');
       const url = new URL(assertPublicHttpsUrl(signed.signedUrls[0]));
       if (!/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/i.test(url.hostname)) throw new Error('Source upload URL is outside Palatial object storage.');
-      const buffer = Buffer.alloc(Math.min(chunkSize, bytes - offset));
+      const buffer = Buffer.alloc(Math.min(sourcePartBytes, bytes - offset));
       const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, offset);
-      if (bytesRead !== buffer.length) throw new Error('Source file changed during upload.');
+      if (bytesRead !== buffer.length || createHash('sha256').update(buffer).digest('hex') !== partHashes[partNumber - 1]) {
+        throw new Error('Source file changed during upload.');
+      }
       // A signed PUT addresses one immutable part: only that part may be retried.
       let response;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -65,6 +99,7 @@ export async function uploadAgentSource(client, input) {
       const eTag = response.headers.get('etag');
       if (!eTag) throw new Error('File transfer returned no part identity.');
       parts.push({ eTag, partNumber });
+      if (saveCheckpoint) await saveCheckpoint(progress);
     }
     const finalInfo = await opened.handle.stat();
     if (finalInfo.size !== bytes || await digestHandle(opened.handle, bytes) !== digest) throw new Error('Source file changed during upload; no source was finalized.');
@@ -203,6 +238,13 @@ async function submitPrepared(client, intent, files, budget) {
         throw error;
       }
     };
+    if (saved?.activeUpload !== undefined) {
+      const index = saved.uploaded?.length;
+      if (saved.transport !== 'parts' || saved.activeUpload?.index !== index) {
+        throw new Error('Saved source upload does not match this request. Inspect the original receipt before retrying.');
+      }
+      assertUploadCheckpoint(saved.activeUpload.checkpoint, saved.assetId, sources[index]);
+    }
     // The saved digest manifest: a receipt, or { missingBytes } when the server lacks the bytes.
     if (saved) {
       const recovered = await sendJson(saved.input, { missingBytes: true });
@@ -220,11 +262,17 @@ async function submitPrepared(client, intent, files, budget) {
       }
       for (let index = saved.uploaded.length; index < sources.length; index++) {
         const source = sources[index];
-        const identity = await digestRegularFile(source.path, source.size);
-        if (identity.sha256 !== source.sha256 || identity.size !== source.size) throw new Error('A source changed before upload.');
-        const uploaded = await uploadAgentSource(client, { asset_id: saved.assetId, file_path: source.path });
+        const uploaded = await uploadAgentSource(client, { asset_id: saved.assetId, file_path: source.path }, {
+          source,
+          checkpoint: saved.activeUpload?.checkpoint,
+          async saveCheckpoint(checkpoint) {
+            saved.activeUpload = { index, checkpoint };
+            await save();
+          },
+        });
         if (!uploaded?.attachment?.bytesInAsset) throw new Error('File upload returned no stored attachment.');
         saved.uploaded.push(uploaded.attachment);
+        delete saved.activeUpload;
         await save();
       }
       saved.input = { ...intent, assetId: saved.assetId, attachments: [...(intent.attachments || []), ...saved.uploaded] };
