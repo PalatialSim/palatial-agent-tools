@@ -286,6 +286,84 @@ test('large inputs use internal parts and retry only the small stored request', 
   assert.deepEqual(f.routes, [`assets/${f.assetId}/agent`, `assets/${f.assetId}/agent`]);
 });
 
+async function multipartResumeFixture(t) {
+  const f = await intentFixture(t);
+  const handle = await open(f.filename, 'w');
+  await handle.truncate(64 * 1024 ** 2 + 1);
+  await handle.close();
+  const request = f.client.request;
+  f.client.request = async (route, options) => {
+    if (route === 'agent' && options.json && JSON.parse(options.json).files?.length) {
+      throw Object.assign(new Error('bytes required'), { code: 'AGENT_SOURCE_BYTES_REQUIRED', http_status: 400 });
+    }
+    return request(route, options);
+  };
+  return { f, input: { requestId: 'resume-parts', message: 'Use this video.', files: [f.filename] } };
+}
+
+test('an interrupted direct upload resumes after the last confirmed part using the same request ID', async t => {
+  const { f, input } = await multipartResumeFixture(t);
+  const fetch = f.client.fetch;
+  const sentParts = [];
+  let interrupted = true;
+  f.client.fetch = async (url, options) => {
+    const part = Number(new URL(url).searchParams.get('part'));
+    sentParts.push(part);
+    if (interrupted && part === 2) throw new Error('storage connection interrupted');
+    return fetch(url, options);
+  };
+  await assert.rejects(submitAgentWithFiles(f.client, input), /storage connection interrupted/);
+  assert.deepEqual(sentParts, [1, 2, 2]);
+  assert.equal(f.intents.length, 0);
+  interrupted = false;
+  const receipt = await submitAgentWithFiles(f.client, input);
+  assert.equal(receipt.request_id, input.requestId);
+  assert.deepEqual(sentParts, [1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(f.calls.filter(call => call.route?.endsWith('/init')).length, 1);
+  assert.equal(f.calls.filter(call => call.route === 'agent/sources').length, 1);
+  assert.equal(f.intents.length, 1);
+  assert.equal(f.intents[0].attachments[0].bytesInAsset, true);
+});
+
+test('a lost storage completion reply replays the same completion without resending any parts', async t => {
+  const { f, input } = await multipartResumeFixture(t);
+  const request = f.client.request;
+  let lost = true;
+  const completionAttempts = [];
+  f.client.request = async (route, options) => {
+    const response = await request(route, options);
+    if (route.endsWith('/complete')) {
+      completionAttempts.push(structuredClone(options.body));
+      if (lost) { lost = false; throw new Error('completion response lost'); }
+    }
+    return response;
+  };
+  await assert.rejects(submitAgentWithFiles(f.client, input), /completion response lost/);
+  assert.equal(f.calls.filter(call => call.storage).length, 9);
+  assert.equal(f.intents.length, 0);
+  await submitAgentWithFiles(f.client, input);
+  assert.equal(f.calls.filter(call => call.storage).length, 9);
+  assert.equal(f.calls.filter(call => call.route?.endsWith('/init')).length, 1);
+  assert.equal(completionAttempts.length, 2);
+  assert.deepEqual(completionAttempts[1], completionAttempts[0]);
+  assert.equal(f.intents.length, 1);
+});
+
+test('a corrupt saved part checkpoint is refused before another request', async t => {
+  const { f, input } = await multipartResumeFixture(t);
+  f.client.fetch = async () => { throw new Error('interrupted before the first acknowledgement'); };
+  await assert.rejects(submitAgentWithFiles(f.client, input), /interrupted before the first acknowledgement/);
+  const filenames = await readdir(f.client.receiptDir);
+  const filename = path.join(f.client.receiptDir, filenames.find(name => name.endsWith('.json')));
+  const saved = JSON.parse(await readFile(filename, 'utf8'));
+  saved.activeUpload.checkpoint.parts.push({ partNumber: 2, eTag: 'unexpected' });
+  await writeFile(filename, JSON.stringify(saved));
+  let requests = 0;
+  f.client.request = async () => { requests++; };
+  await assert.rejects(submitAgentWithFiles(f.client, input), /Saved source upload does not match this request/);
+  assert.equal(requests, 0);
+});
+
 test('legacy inline receipts replay their exact old JSON and reject changed files', async t => {
   const f = await intentFixture(t);
   const filename = await f.file('front.png');

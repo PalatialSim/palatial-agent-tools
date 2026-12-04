@@ -45,7 +45,7 @@ const receipt = await client.startAgentWithFiles({
 });
 ```
 
-Use the same explicit request ID and unchanged files after a lost response. The client verifies local digests and sends only a small receipt first. It repeats a full multipart transfer at most once, only after the server confirms missing bytes. Old inline receipts retain their original replay format.
+Use the same explicit request ID and unchanged files after a lost response. The client verifies local digests and sends only a small receipt first. It repeats a full multipart transfer at most once, only after the server confirms missing bytes. Old inline receipts retain their original replay format. Large direct uploads save each acknowledged part locally. Retrying with the same request ID and unchanged file resumes at the first unconfirmed part or repeats the same completion request if its reply was lost. The receipt contains part identifiers and a completion credential, so keep it private.
 
 ### Unknown outcomes and automatic recovery
 
