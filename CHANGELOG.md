@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28-dev.0
+
+- Large Agent turns retain the confirmed object-storage parts in the local request receipt. Reuse the same request ID and unchanged input to resume, or to repeat an acknowledged upload completion whose response was lost.
+
 ## 0.1.27-dev.0
 
 - Agent turns return `request_id` on every receipt and submit error. An omitted ID is generated before the first send. A lost, timed-out, malformed or 5xx turn response returns `AGENT_TURN_OUTCOME_UNKNOWN` with the ID and last status, instead of a bare error; a refusal keeps its status and code, and with a caller-supplied ID states that it does not settle an earlier submission under that ID.
