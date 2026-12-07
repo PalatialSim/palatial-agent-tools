@@ -26,11 +26,44 @@ export const sceneSourceSchema = z.object({
   key: z.string().min(1).max(1024), filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/), mediaType: z.string().min(1).max(128),
   sha256: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().positive().max(1_000_000_000)
 }).strict();
+const sourceTypes = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.dng': 'image/x-adobe-dng',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.insv': 'video/x-insv',
+  '.pdf': 'application/pdf',
+  '.json': 'application/json',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.ply': 'application/x-ply',
+  '.splat': 'application/x-splat',
+  '.spz': 'application/x-spz',
+  '.ksplat': 'application/x-ksplat',
+  '.npy': 'application/x-npy',
+  '.pcd': 'application/x-pcd',
+  '.las': 'application/vnd.las',
+  '.laz': 'application/x-laszip',
+  '.e57': 'application/x-e57',
+  '.xyz': 'application/x-xyz',
+  '.pts': 'application/x-pts'
+};
+const startSourceMediaTypes = [...new Set(Object.values(sourceTypes)), 'application/octet-stream'];
+
 export const legacyCreateSceneSchema = z.object({
   workspace: sceneIdSchema.describe('Workspace ID authorized by the configured API key.'),
   request_id: z.string().uuid().describe('Stable UUID for this scene. Preserve it across uncertain outcomes; do not generate a replacement UUID to retry.'),
   description: z.string().trim().min(1).max(4000).describe('Scene reconstruction instructions, dimensions and intended use, up to 4000 characters.'),
-  source_paths: z.array(z.string().min(1)).max(32).describe('Local photos, MP4/MOV/WebM videos or PDF/image floor plans; at most 32 combined sources, each at most 1 GB (1,000,000,000 bytes). Only these named files are uploaded.').optional(),
+  source_paths: z.array(z.string().min(1)).max(32).describe('Local scene sources: photos (PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG), videos (MP4, MOV, MKV, WebM, INSV), documents and measurement/photometric data (PDF, JSON, CSV, TSV), or 3D scans, point clouds and splats (PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ, E57, XYZ, PTS); at most 32 combined sources, each at most 1 GB (1,000,000,000 bytes). Only these named files are uploaded.').optional(),
   sources: z.array(sceneSourceSchema).max(32).describe('Previously uploaded source descriptors owned by this scene, for resuming a draft. External URLs are not accepted.').optional(),
   floor_plan: z.string().min(1).max(128).describe('Exact filename of the source that serves as the floor plan.').optional(),
   confirm_spend: z.literal(true).describe('Explicit user authorization to incur director and object charges. Obtain authorization before calling. Sent to the server, which accepts only true.'),
@@ -47,11 +80,11 @@ const startSourceUrl = z.url().superRefine((value, ctx) => {
 });
 const startSourceSchema = z.object({
   filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
-  media_type: z.enum(['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'video/mp4', 'video/quicktime', 'video/webm']),
+  media_type: z.enum(startSourceMediaTypes),
   url: startSourceUrl
 }).strict();
 export const createSceneSchema = legacyCreateSceneSchema.safeExtend({
-  sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type. Previously uploaded descriptors are deprecated.').optional(),
+  sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type (images, videos, PDF/JSON/CSV/TSV data, or 3D point clouds and splats). Previously uploaded descriptors are deprecated.').optional(),
   auto_continue: z.boolean().default(false).describe('Automatically continue checkpoints and continuation questions with the original instructions. Defaults to false.')
 });
 export const listScenesSchema = z.object({ workspace: sceneIdSchema, limit: z.number().int().min(1).max(100).optional(), before: sceneIdSchema.describe('Pagination cursor returned as next_cursor.').optional() }).strict();
@@ -69,7 +102,6 @@ export const messageSceneSchema = z.object({
 export const retrySceneStartSchema = z.object({ scene_id: sceneIdSchema, confirm_spend: z.literal(true).describe('Explicit spending authorization for retrying the frozen confirmed start; the server must prove no native execution occurred.') }).strict();
 export const downloadSceneSchema = z.object({ scene_id: sceneIdSchema, output_dir: z.string().min(1), version: sceneDigestSchema.describe('Optional exact version. Checkpoint mode requires the current checkpoint_download.version.').optional(), checkpoint: z.boolean().describe('Download the current viewing/editing checkpoint instead of the accepted simulator export.').optional() }).strict();
 
-const sourceTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
 const inlineLimit = 32 * 1024 ** 2;
 const receiptLimit = 64 * 1024;
 const route = id => `scene-generations/${sceneIdSchema.parse(id)}`;
@@ -77,7 +109,7 @@ const route = id => `scene-generations/${sceneIdSchema.parse(id)}`;
 async function inspectSource(filename) {
   assertLocalPath(filename);
   const mediaType = sourceTypes[path.extname(filename).toLowerCase()];
-  if (!mediaType) throw new Error('Scene sources support PNG, JPEG, WebP, PDF, MP4, MOV and WebM.');
+  if (!mediaType) throw new Error('Scene sources support PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG, MP4, MOV, MKV, WebM, INSV, PDF, JSON, CSV, TSV, PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ, E57, XYZ and PTS.');
   let opened;
   try { opened = await openRegularFile(filename); }
   catch (error) {

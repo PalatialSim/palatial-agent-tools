@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.29-dev.0
 
+- Scene creation (`palatial_create_scene`, `scene-create`, and `createScene`) now supports additional local and HTTPS scene source formats: photometric and measurement data (`CSV`, `JSON`, `TSV`), 3D point clouds and splats (`PLY`, `SPLAT`, `SPZ`, `KSPLAT`, `NPY`, `PCD`, `LAS`, `LAZ`, `E57`, `XYZ`, `PTS`), extended image formats (`HEIC`, `HEIF`, `TIFF`, `DNG`), and additional video formats (`MKV`, `INSV`), as well as `application/octet-stream` for HTTPS URL sources.
 - Product videos may be up to 120 seconds (2 minutes) long, up from 60 seconds, on `create` (`video_path`) and on Agent turns (`files`). The 300 MiB size limit is unchanged. The server measures the clip and refuses a longer or unreadable video with `VIDEO_TOO_LONG` or `VIDEO_UNREADABLE`; the client still checks only type and size.
 
 ## 0.1.28-dev.0

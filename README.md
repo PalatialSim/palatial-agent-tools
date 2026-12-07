@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.28-dev.0** exposes the MCP tool `palatial_agent` for asset intent, plus three direct asset lifecycle tools and five scene generation tools (see below). It is a **Dev preview**: configure `PALATIAL_API_URL=https://dashboard.dev.palatial.cloud/api/v1/external/` and a Dev workspace API key until the owning Backend is promoted.
+Package **0.1.29-dev.0** exposes the MCP tool `palatial_agent` for asset intent, plus three direct asset lifecycle tools and five scene generation tools (see below). It is a **Dev preview**: configure `PALATIAL_API_URL=https://dashboard.dev.palatial.cloud/api/v1/external/` and a Dev workspace API key until the owning Backend is promoted.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -84,6 +84,7 @@ Five MCP tools, JavaScript methods and CLI commands cover scene generation (Dev 
 | `palatial_download_scene` | `downloadScene(input)` | `scene-download --scene-id ID --output-dir DIR [--checkpoint]` | `GET scene-generations/{id}/download` or `/checkpoint-download` |
 
 - Starting a scene is paid work; the request carries `confirm_spend: true` once the user has authorized it.
+- Scene sources support photos (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`, `TIFF`, `DNG`), videos (`MP4`, `MOV`, `MKV`, `WebM`, `INSV`), documents and measurement/photometric data (`PDF`, `JSON`, `CSV`, `TSV`), and 3D scans, point clouds and splats (`PLY`, `SPLAT`, `SPZ`, `KSPLAT`, `NPY`, `PCD`, `LAS`, `LAZ`, `E57`, `XYZ`, `PTS`) via local `source_paths` or public HTTPS `sources` URLs.
 - `next_message` in the scene read says what a message sent now would do, decided in this order: `retry_start`, `answer`, `resume`, `relay`, `continue`, else `none` (409 `scene_not_messageable` with `reason`). A message to a running scene is relayed to its director; a waiting question takes it as the answer; a parked checkpoint resumes. Continuing a settled scene (delivered, best checkpoint, stopped, held in review) is new paid work and needs `confirm_spend: true`, as do retrying a refused start and `regenerate_objects`; a change request on a delivered scene continues the whole scene. Without it the server returns 409 `confirm_spend_required` with `next_message` and does nothing.
 - Each message has a UUID `request_id` (generated when omitted, returned on the receipt and on errors). Replay the same ID and body after an uncertain outcome such as 503 `scene_message_unconfirmed`.
 - Scene downloads default to the accepted simulator export. Set `checkpoint: true` in the SDK or MCP input, or pass `--checkpoint` in the CLI, to download the current `checkpoint_download.version` for viewing and editing. A checkpoint does not establish simulator readiness. If a version is supplied it must match the current checkpoint; the client reads the workspace-authorized scene report and uses the fixed same-origin route.
@@ -96,7 +97,7 @@ See `skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes
 Requires Node.js 22 or newer and a Palatial workspace API key. Generation charges the shared workspace balance according to native postpaid stage billing. Your coding agent's model charges are separate.
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.28-dev.0/palatial-agent-tools-0.1.28-dev.0.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.29-dev.0/palatial-agent-tools-0.1.29-dev.0.tgz
 palatial-agent login
 palatial-agent setup --client codex
 ```
