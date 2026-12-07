@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentTurnSchema, PalatialClient, mcpAgentTurnSchema } from '../src/client.js';
-import { assertAgentFileSize, agentVideoMaxBytes, agentFileMaxBytes } from '../src/agent-file-limits.js';
+import { agentTurnSchema, createSchema, PalatialClient, mcpAgentTurnSchema } from '../src/client.js';
+import { assertAgentFileSize, agentVideoMaxBytes, agentVideoMaxSeconds, agentFileMaxBytes } from '../src/agent-file-limits.js';
 
 const file = { originalName: 'clip.mp4', sha256: 'a'.repeat(64), sizeBytes: agentVideoMaxBytes };
 test('digest manifests enforce the same exact video boundary by name, kind and media type', () => {
@@ -25,4 +25,10 @@ test('video boundary diagnostics remain explicit while generic files keep their 
   assert.doesNotThrow(()=>assertAgentFileSize({originalName:'notes.txt',sizeBytes:agentFileMaxBytes}));
   assert.throws(()=>assertAgentFileSize({originalName:'notes.txt',sizeBytes:agentFileMaxBytes+1}),error=>error.code==='EFBIG');
   assert.match(mcpAgentTurnSchema.shape.files.unwrap().description,/300 MiB.*314572800 bytes.*100 MiB/);
+});
+
+test('video help states the server duration limit from one constant',()=>{
+  assert.equal(agentVideoMaxSeconds,120);
+  for (const description of [createSchema.shape.video_path.unwrap().description, mcpAgentTurnSchema.shape.files.unwrap().description])
+    assert.match(description,/300 MiB.*120 seconds \(2 minutes\)/);
 });

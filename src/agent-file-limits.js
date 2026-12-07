@@ -2,6 +2,8 @@ import path from 'node:path';
 
 export const agentFileMaxBytes = 1024 ** 3;
 export const agentVideoMaxBytes = 300 * 1024 ** 2;
+/** The longest product video the server builds from; it measures the clip and refuses VIDEO_TOO_LONG. */
+export const agentVideoMaxSeconds = 120;
 export const agentVideoLimitMessage = 'Videos must be at most 300 MiB (314572800 bytes), the current Mad Max processing limit. Use a smaller video.';
 
 export function isAgentVideo(file) {

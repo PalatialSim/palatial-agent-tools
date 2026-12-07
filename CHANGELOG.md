@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Product videos may be up to 120 seconds (2 minutes) long, up from 60 seconds, on `create` (`video_path`) and on Agent turns (`files`). The 300 MiB size limit is unchanged. The server measures the clip and refuses a longer or unreadable video with `VIDEO_TOO_LONG` or `VIDEO_UNREADABLE`; the client still checks only type and size.
+
 ## 0.1.28-dev.0
 
 - Large Agent turns retain the confirmed object-storage parts in the local request receipt. Reuse the same request ID and unchanged input to resume, or to repeat an acknowledged upload completion whose response was lost.

@@ -10,7 +10,7 @@ import { createAuto, automaticCreateInput } from './auto-create.js';
 import { progressUpload } from './upload-progress.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
 import { submitAgentTurn, hostTimeoutMs as configuredHostTimeoutMs } from './agent-turn.js';
-import { agentFileMaxBytes, agentVideoMaxBytes, agentVideoLimitMessage, isAgentVideo } from './agent-file-limits.js';
+import { agentFileMaxBytes, agentVideoMaxBytes, agentVideoMaxSeconds, agentVideoLimitMessage, isAgentVideo } from './agent-file-limits.js';
 
 export const DEFAULT_API_URL = 'https://dashboard.palatial.cloud/api/v1/external/';
 const engine = z.enum(['isaac_sim', 'mujoco', 'newton']);
@@ -43,7 +43,7 @@ export const mcpAgentTurnSchema = z.object({
   request_id: agentRequestIdentity.describe('Stable identity you choose and keep before submitting, such as a UUID. The same ID and identical inputs return the same turn; after an unknown outcome call again with it. Omit only for new work: an ID is then generated and returned.').optional(),
   message: z.string().trim().min(1).max(16000).optional(),
   asset_id: assetIdSchema.optional(), conversation_id: agentIdentity.optional(),
-  files: z.array(z.string().min(1).max(4096)).max(50).describe('Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit. Other files: at most 1 GiB total. Dev raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.').optional(),
+  files: z.array(z.string().min(1).max(4096)).max(50).describe(`Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit, and at most ${agentVideoMaxSeconds} seconds (${agentVideoMaxSeconds / 60} minutes) long. Other files: at most 1 GiB total. Dev raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.`).optional(),
   attachments: z.array(z.object({
     id: z.string().optional(), kind: z.string().optional(), name: z.string().optional(), role: z.string().optional(),
     mime_type: z.string().optional(), part_name: z.string().optional(), reference_mesh_artifact_id: z.string().optional(),
@@ -117,7 +117,7 @@ const flatCreateSchema = z.object({
   engine: z.array(engine).min(1).max(3).default(['isaac_sim']).describe('All sources: simulator profiles; isaac_sim, mujoco, or newton; defaults to isaac_sim.').optional(),
   image_path: z.string().describe('Image: one PNG/JPEG/WebP input; CAD: optional PNG/JPEG/WebP reference for texture generation; use instead of views.').optional(),
   image_paths: z.array(z.string()).min(1).max(50).describe('Image: 1-50 photos for Parametric Low or a video build; Mad Max counts all inputs, including its generated specification, against the server-owned build budget. Uploaded as repeated file fields.').optional(),
-  video_path: z.string().min(1).describe('Image only: one MP4/MOV product video, at most 300 MiB and 60 seconds. May accompany photos on any route; parameters must be empty. The server validates duration and video bytes.').optional(),
+  video_path: z.string().min(1).describe(`Image only: one MP4/MOV product video, at most 300 MiB and ${agentVideoMaxSeconds} seconds (${agentVideoMaxSeconds / 60} minutes). May accompany photos on any route; parameters must be empty. The server validates duration and video bytes.`).optional(),
   reference_mesh_path: z.string().min(1).describe('Text/image Mad Max only: optional scanned GLB, uploaded as reference_mesh. Counts as one input in the server-owned build budget, beside photos, video and the generated specification.').optional(),
   views: z.object({ front: z.string().describe('Image multiview: front PNG/JPEG/WebP path.').optional(), left: z.string().describe('Image multiview: left PNG/JPEG/WebP path.').optional(), back: z.string().describe('Image multiview: back PNG/JPEG/WebP path.').optional(), right: z.string().describe('Image multiview: right PNG/JPEG/WebP path.').optional() }).strict().describe('Image only: named views of one object; provide at least two.').optional(),
   reconstruct: z.boolean().describe('Legacy image option accepted by the API for compatibility. It does not generate views from one image or change how supplied views are processed.').optional(),
