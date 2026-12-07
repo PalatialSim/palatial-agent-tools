@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { assertLocalPath, assertPublicHttpsUrl, assertResolvedDirectory, digestHandle, digestRegularFile, openRegularFile, readCappedRegularFile, readExact, redactUrlSecrets, resolveOutputDirectory } from './input-guards.js';
 
-export const sceneIdSchema = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Scene ID must be a 24-character ObjectId.');
+export const sceneIdSchema = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Scene ID must be a 24-character hex ID.');
 export const sceneDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/, 'Expected a SHA-256 version or head.');
 const provenance = z.enum(['user_selected', 'user_stated', 'approved_default']);
 export const sceneChildIntentSchema = z.object({

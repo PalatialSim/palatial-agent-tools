@@ -61,6 +61,25 @@
 - Replace the fixed upload deadline with progress and response deadlines. Recover uncertain submissions using a digest manifest without resending files unless bytes are missing.
 - Store file manifests instead of new inline-byte receipts; preserve exact replay of older receipts.
 
+## 0.1.19
+
+- **Native Agent turns & file transport:**
+  - Send local images, CAD/3D files, MP4/MOV videos, PDFs, and text documents in one `palatial_agent` or `startAgentWithFiles` call, using single multipart POSTs up to 64 MiB and resumable direct part uploads up to 1 GiB total.
+  - Message an existing asset via `POST assets/{assetId}/agent` when `asset_id` is supplied; the Agent infers whether to edit in place or create a Variant from the message and project context.
+  - Enforce the 300 MiB MP4/MOV product video size limit before transfer (60-second duration limit validated by the server).
+  - Save digest receipts and confirmed upload parts locally so retries with the same `request_id` replay without re-sending bytes, resume interrupted direct uploads from the first unconfirmed part, or replay a lost completion response.
+  - Bound Agent turn recovery with caller `request_id` preservation, `AGENT_TURN_OUTCOME_UNKNOWN` reporting, a four-send ceiling when `PALATIAL_HOST_TIMEOUT_MS` / `hostTimeoutMs` is configured, canonical receipt matching for omitted-ID retries, and automatic `503 RUN_RETRY_STARTING` replay honoring `Retry-After`.
+- **Direct asset lifecycle MCP tools:**
+  - Add `palatial_archive_asset` (`DELETE assets/{id}/archive`), `palatial_unarchive_asset` (`POST assets/{id}/unarchive`), and `palatial_retry_export` (`POST assets/{id}/retry-export`) with matching JavaScript client methods (`archiveAsset`, `unarchiveAsset`, `retryExport`).
+- **Scene generation MCP tools & CLI (workspace-enabled beta):**
+  - Register `palatial_create_scene`, `palatial_get_scene`, `palatial_message_scene`, `palatial_stop_scene`, and `palatial_download_scene`, along with CLI commands `scene-create`, `scene-get`, `scene-message`, `scene-stop`, and `scene-download` and JavaScript `messageScene`.
+  - Support local and HTTPS scene sources for photos (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`, `TIFF`, `DNG`), videos (`MP4`, `MOV`, `MKV`, `WebM`, `INSV`), documents (`PDF`), and 3D scans, point clouds, and splats (`PLY`, `SPLAT`, `SPZ`, `KSPLAT`, `NPY`, `PCD`, `LAS`, `LAZ`, `E57`), plus `application/octet-stream` for HTTPS URLs.
+  - Stream scene exports without a fixed size cap, support explicit checkpoint downloads (`checkpoint: true` / `--checkpoint`), and cancel failed download streams cleanly.
+- **Asset creation, status & guidance improvements:**
+  - Support `product_research` (`on`, `specs_only`, `off`) on Parametric Low in `create()` and the CLI, validating incompatible settings (`face_budget`, `collision_quality=x_high`, multiple engines, and photo counts above 15) before sending.
+  - Allow Mad Max image requests to use the full server photo budget (up to 15 photos; 14 with a reference mesh; 13 with a reference mesh and video).
+  - Surface `review_guidance` when an asset is in `REVIEW` status, correct CLI export cost wording, use neutral research status guidance, and document how to convert unsupported `.jt` and `.sldprt` files.
+
 ## 0.1.19-dev.0
 
 - Send small PNG, JPEG and WebP files with Agent intent in the JavaScript client and MCP. Count existing inline attachments toward the shared limits.

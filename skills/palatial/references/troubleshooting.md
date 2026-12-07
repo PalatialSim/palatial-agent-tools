@@ -213,7 +213,7 @@ do not silently switch to low-level generation.
 
 ## An Agent reply's download link does not work
 
-In the Dev preview, read `downloads` from `palatial_get_agent_turn` and use the
+Read `downloads` from `palatial_agent` (when polling with `turn_id`) and use the
 exact host-resolved `downloadUrl` for the requested media type. The Palatial planner sees
 only the stable API `href`; do not reconstruct a signed token from its reply.
 Read the turn again for a freshly resolved URL after expiry, or use `href`

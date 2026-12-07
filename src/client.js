@@ -57,7 +57,7 @@ export const mcpAgentTurnSchema = z.object({
     ctx.addIssue({ code: 'custom', message: 'Submit with message and optional request_id, or poll with turn_id alone.' });
   }
 });
-// The retired 0.1.22 destination selector is dropped: the server Agent infers edit or Variant from the message.
+// Any retired destination selector is dropped: the server Agent infers edit or Variant from the message.
 function withoutRetiredIntent(input) {
   if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'intent')) return input;
   const { intent: _retired, ...rest } = input;
@@ -113,7 +113,7 @@ const flatCreateSchema = z.object({
   }).strict()).min(1).max(60).describe('files source only: every input in one list. The 3D-file purposes decide the build route, with the same rules as the Palatial Dashboard.').optional(),
   name: assetName.describe('Asset name, 4-50 characters. Required for explicit/legacy creation; mode=auto can supply it.').optional(),
   description: z.string().trim().min(1).describe('What to build. The server owns the description length limit. Required for explicit/legacy creation or automatic text-only input; optional with automatic media.').optional(),
-  workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character MongoDB ObjectId.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
+  workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character hex workspace ID.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
   engine: z.array(engine).min(1).max(3).default(['isaac_sim']).describe('All sources: simulator profiles; isaac_sim, mujoco, or newton; defaults to isaac_sim.').optional(),
   image_path: z.string().describe('Image: one PNG/JPEG/WebP input; CAD: optional PNG/JPEG/WebP reference for texture generation; use instead of views.').optional(),
   image_paths: z.array(z.string()).min(1).max(50).describe('Image: 1-50 photos for Parametric Low or a video build; Mad Max counts all inputs, including its generated specification, against the server-owned build budget. Uploaded as repeated file fields.').optional(),
