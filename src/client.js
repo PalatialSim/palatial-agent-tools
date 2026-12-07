@@ -5,9 +5,12 @@ import { mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises
 import path from 'node:path';
 import { z } from 'zod';
 import { createRoute, modeFields, validateMode } from './create-modes.js';
-import { createScene, getScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene } from './scenes.js';
+import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene } from './scenes.js';
 import { createAuto, automaticCreateInput } from './auto-create.js';
+import { progressUpload } from './upload-progress.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
+import { submitAgentTurn, hostTimeoutMs as configuredHostTimeoutMs } from './agent-turn.js';
+import { agentFileMaxBytes, agentVideoMaxBytes, agentVideoMaxSeconds, agentVideoLimitMessage, isAgentVideo } from './agent-file-limits.js';
 
 export const DEFAULT_API_URL = 'https://dashboard.palatial.cloud/api/v1/external/';
 const engine = z.enum(['isaac_sim', 'mujoco', 'newton']);
@@ -26,14 +29,21 @@ const agentAttachmentSchema = z.object({
 export const agentTurnSchema = z.object({
   requestId: agentRequestIdentity.optional(), message: z.string().trim().min(1).max(16000),
   assetId: assetIdSchema.optional(), conversationId: agentIdentity.optional(),
-  attachments: z.array(agentAttachmentSchema).max(50).optional()
+  attachments: z.array(agentAttachmentSchema).max(50).optional(),
+  files: z.array(z.object({
+    originalName: z.string().min(1).max(240), kind: z.string().optional(), mimeType: z.string().optional(),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/i), sizeBytes: z.number().int().positive().max(agentFileMaxBytes)
+  }).strict().superRefine((file, ctx) => {
+    if (isAgentVideo(file) && file.sizeBytes > agentVideoMaxBytes)
+      ctx.addIssue({ code: 'custom', path: ['sizeBytes'], message: agentVideoLimitMessage, params: { code: 'AGENT_VIDEO_TOO_LARGE' } });
+  })).max(50).optional()
 }).strict();
 export const mcpAgentTurnSchema = z.object({
   turn_id: agentIdentity.describe('Read this returned request id without creating another request.').optional(),
-  request_id: agentRequestIdentity.describe('Optional stable identity. Omit for a new request on every call; supply the same ID and identical inputs for safe replay after uncertainty.').optional(),
+  request_id: agentRequestIdentity.describe('Stable identity you choose and keep before submitting, such as a UUID. The same ID and identical inputs return the same turn; after an unknown outcome call again with it. Omit only for new work: an ID is then generated and returned.').optional(),
   message: z.string().trim().min(1).max(16000).optional(),
   asset_id: assetIdSchema.optional(), conversation_id: agentIdentity.optional(),
-  files: z.array(z.string().min(1).max(4096)).max(50).optional(),
+  files: z.array(z.string().min(1).max(4096)).max(50).describe(`Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit, and at most ${agentVideoMaxSeconds} seconds long. Other files: at most 1 GiB total. Single raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.`).optional(),
   attachments: z.array(z.object({
     id: z.string().optional(), kind: z.string().optional(), name: z.string().optional(), role: z.string().optional(),
     mime_type: z.string().optional(), part_name: z.string().optional(), reference_mesh_artifact_id: z.string().optional(),
@@ -47,6 +57,12 @@ export const mcpAgentTurnSchema = z.object({
     ctx.addIssue({ code: 'custom', message: 'Submit with message and optional request_id, or poll with turn_id alone.' });
   }
 });
+// Any retired destination selector is dropped: the server Agent infers edit or Variant from the message.
+function withoutRetiredIntent(input) {
+  if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'intent')) return input;
+  const { intent: _retired, ...rest } = input;
+  return rest;
+}
 export function mcpAgentTurnInput(input) {
   const p = mcpAgentTurnSchema.parse(input);
   if (p.turn_id !== undefined) return { turnId: p.turn_id };
@@ -97,14 +113,14 @@ const flatCreateSchema = z.object({
   }).strict()).min(1).max(60).describe('files source only: every input in one list. The 3D-file purposes decide the build route, with the same rules as the Palatial Dashboard.').optional(),
   name: assetName.describe('Asset name, 4-50 characters. Required for explicit/legacy creation; mode=auto can supply it.').optional(),
   description: z.string().trim().min(1).describe('What to build. The server owns the description length limit. Required for explicit/legacy creation or automatic text-only input; optional with automatic media.').optional(),
-  workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character MongoDB ObjectId.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
+  workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character hex workspace ID.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
   engine: z.array(engine).min(1).max(3).default(['isaac_sim']).describe('All sources: simulator profiles; isaac_sim, mujoco, or newton; defaults to isaac_sim.').optional(),
   image_path: z.string().describe('Image: one PNG/JPEG/WebP input; CAD: optional PNG/JPEG/WebP reference for texture generation; use instead of views.').optional(),
   image_paths: z.array(z.string()).min(1).max(50).describe('Image: 1-50 photos for Parametric Low or a video build; Mad Max counts all inputs, including its generated specification, against the server-owned build budget. Uploaded as repeated file fields.').optional(),
-  video_path: z.string().min(1).describe('Image only: one MP4/MOV product video, at most 300 MiB and 60 seconds. May accompany photos on any route; parameters must be empty. The server validates duration and video bytes.').optional(),
+  video_path: z.string().min(1).describe(`Image only: one MP4/MOV product video, at most 300 MiB and ${agentVideoMaxSeconds} seconds. May accompany photos on any route; parameters must be empty. The server validates duration and video bytes.`).optional(),
   reference_mesh_path: z.string().min(1).describe('Text/image Mad Max only: optional scanned GLB, uploaded as reference_mesh. Counts as one input in the server-owned build budget, beside photos, video and the generated specification.').optional(),
   views: z.object({ front: z.string().describe('Image multiview: front PNG/JPEG/WebP path.').optional(), left: z.string().describe('Image multiview: left PNG/JPEG/WebP path.').optional(), back: z.string().describe('Image multiview: back PNG/JPEG/WebP path.').optional(), right: z.string().describe('Image multiview: right PNG/JPEG/WebP path.').optional() }).strict().describe('Image only: named views of one object; provide at least two.').optional(),
-  reconstruct: z.boolean().describe('Legacy image option accepted by the API but currently ignored by the Queue. It does not generate views from one image or change how supplied views are processed.').optional(),
+  reconstruct: z.boolean().describe('Legacy image option accepted by the API for compatibility. It does not generate views from one image or change how supplied views are processed.').optional(),
   mesh_path: z.string().describe('CAD only: path to the mesh file.').optional(),
   datasheet_path: z.string().describe('CAD only: optional PDF datasheet.').optional(),
   create_articulation: z.boolean().describe('All sources: create joints for moving parts such as doors or wheels.').optional(),
@@ -119,7 +135,7 @@ const flatCreateSchema = z.object({
   collision_quality: z.enum(['low', 'medium', 'high', 'x_high', 'sdf']).describe('Image, text, and CAD: collision quality; sdf means signed-distance-field collision.').optional(),
   shape_model: z.enum(['auto', 'diffusion', 'parametric']).describe('Image and text only: auto lets Palatial select a supported generation route; diffusion is faster, cheaper, and better for organic shapes and accepts one image or named multiview inputs; parametric is controllable, better for articulation, and accepts up to 50 photos at Low effort; Mad Max uses the server-owned combined input budget, including its generated specification. Prefer mode for new requests.').optional(),
   effort: z.enum(['low', 'mad_max']).describe('Text/image Parametric mode or legacy shape_model=parametric: low is the default; mad_max researches and authors the model. CAD has no effort.').optional(),
-  product_research: z.enum(['on', 'specs_only', 'off']).describe('Mad Max or any video build: on (default) researches the product and web photos; specs_only researches specifications without web photos; off skips web lookup. specs_only/off require uploaded photos or a video.').optional(),
+  product_research: z.enum(['on', 'specs_only', 'off']).describe('Mad Max or any video build: on (default) researches the product and web photos; specs_only researches specifications without web photos; off skips web lookup. specs_only/off require uploaded photos or a video. With mode=parametric and effort=low it is opt-in: on or specs_only research the real product first (for example to find its real size; specs_only needs uploaded photos, and one engine), then build on the Low pipeline with your parameters except face_budget and collision_quality=x_high; off or omission keeps the direct Low build without research and needs no photos. shape_model=parametric without mode does not research at Low.').optional(),
   texture_model: z.literal('auto').describe('Image, text, and CAD: auto selects the supported texture model.').optional(),
   decimation: z.boolean().describe('Diffusion defaults to strict 100,000 faces; false disables reduction. CAD defaults to disabled. Parametric Low uses face_budget in parameters.').optional(),
   optimize_textures: z.boolean().describe('Image, text, and CAD: downscale oversized maps without upscaling smaller maps.').optional(),
@@ -148,7 +164,7 @@ const mcpNewtonSolver = z.enum(['mujoco', 'style3D']).describe('Rigid-body Newto
 const mcpParameters = modeCreateSchema.shape.parameters.unwrap()
   .omit({ body_type: true, replace_glass: true, auto_scale: true })
   .extend({ collision_quality: mcpCollisionQuality, newton_solver: mcpNewtonSolver })
-  .describe('Route-specific settings for rigid assets. Diffusion: structure, mesh, decimation, texture, collision, validation and repair. Parametric Low: articulation, face_budget, collision_quality, run_simulation, optimize_textures and newton_solver. Mad Max and video: omit or use {}.').optional();
+  .describe('Route-specific settings for rigid assets. Diffusion: structure, mesh, decimation, texture, collision, validation and repair. Parametric Low: articulation, face_budget, collision_quality, run_simulation, optimize_textures and newton_solver; with product_research on or specs_only, all but face_budget. Mad Max and video: omit or use {}.').optional();
 export const mcpCreateSchema = modeCreateSchema.omit({ shape_model: true, texture_model: true, body_type: true, replace_glass: true, auto_scale: true })
   .extend({ parameters: mcpParameters, collision_quality: mcpCollisionQuality, newton_solver: mcpNewtonSolver }).superRefine((p, ctx) => {
   validateMode(p, ctx);
@@ -199,6 +215,9 @@ export function validateCreate(input) {
   if (p.video_path && p.source !== 'image') throw new Error('video_path is accepted only for image input.');
   if (p.reference_mesh_path && (p.source === 'cad' || model !== 'parametric' || effort !== 'mad_max')) throw new Error('reference_mesh_path is accepted only for text/image Mad Max.');
   if (effort === 'mad_max' && (p.engine || ['isaac_sim']).length !== 1) throw new Error('Mad Max accepts exactly one target engine.');
+  // A researched Low build starts on the same research path as Mad Max, which takes one engine.
+  const researchedLow = p.mode === 'parametric' && effort === 'low' && !p.video_path && ['on', 'specs_only'].includes(p.product_research);
+  if (researchedLow && (p.engine || ['isaac_sim']).length !== 1) throw new Error('Parametric Low with product_research accepts exactly one target engine.');
   if (p.source !== 'cad' && p.apply_textures !== undefined) throw new Error('apply_textures is accepted only for CAD input.');
   // The reuse flags decide what NOT to rebuild from a mesh the user supplied,
   // so they mean nothing where there is no supplied mesh.
@@ -224,8 +243,11 @@ export function validateCreate(input) {
   if (p.source === 'image' && model !== 'parametric' && !p.video_path && views.length && views.length < 2) throw new Error('Multiview requires at least two views of the same object.');
   if (p.source === 'image' && p.image_paths && model !== 'parametric' && !p.video_path) throw new Error('image_paths is supported only with Parametric or a video.');
   const photos = Number(Boolean(p.image_path)) + (p.image_paths?.length || 0) + views.length;
-  const photoLimit = effort === 'mad_max' ? p.reference_mesh_path ? 7 : 8 : 50;
-  if (p.source === 'image' && photos > photoLimit) throw new Error(`This route accepts at most ${photoLimit} photos${p.reference_mesh_path ? ' with a reference mesh' : ''}.`);
+  // One researched build takes 16 inputs: the generated specification fills one, and a Mad Max
+  // reference mesh and video one each; photos take the rest. Research reads at most as many.
+  const researchedPhotos = 15 - (effort === 'mad_max' ? Number(Boolean(p.reference_mesh_path)) + Number(Boolean(p.video_path)) : 0);
+  const photoLimit = effort === 'mad_max' || researchedLow ? researchedPhotos : 50;
+  if (p.source === 'image' && photos > photoLimit) throw new Error(`This route accepts at most ${photoLimit} photos${[p.reference_mesh_path && 'a reference mesh', effort === 'mad_max' && p.video_path && 'a video'].filter(Boolean).join(' and ').replace(/^(?=.)/, ' with ')}.`);
   if (p.source !== 'image' && p.reconstruct !== undefined) throw new Error('reconstruct is accepted only for image input.');
   if (p.reconstruct !== undefined && effort === 'mad_max') throw new Error('The legacy reconstruct option is not accepted with mad_max effort.');
   if (p.source === 'image' && ['auto', 'diffusion'].includes(p.shape_model) && views.length > 4) throw new Error('auto and diffusion accept a single image or up to four named views.');
@@ -236,8 +258,12 @@ export function validateCreate(input) {
   // A narrowed mode builds only from the uploaded images, so it needs the one
   // route that researches and a request that carries images. Anywhere else the
   // API would accept it and do nothing, which an agent could not notice.
-  if (p.product_research && p.product_research !== 'on') {
-    if (effort !== 'mad_max' && !p.video_path) throw new Error('product_research applies to effort=mad_max only or a video; other routes do not research.');
+  // With mode=parametric, Low researches on request; off there is the direct Low build. The flat
+  // shape (shape_model=parametric without mode) never researches at Low, so the API ignores it there.
+  const lowResearchOffered = p.mode === 'parametric' && effort === 'low' && !p.video_path;
+  if (p.product_research && !p.mode && model === 'parametric' && effort === 'low' && !p.video_path) throw new Error('product_research on Parametric Low needs mode=parametric; shape_model=parametric at Low effort does not research.');
+  if (p.product_research && p.product_research !== 'on' && !(lowResearchOffered && p.product_research === 'off')) {
+    if (effort !== 'mad_max' && !p.video_path && !lowResearchOffered) throw new Error('product_research applies to effort=mad_max, mode=parametric with effort=low, or a video; other routes do not research.');
     if (!photos && !p.video_path) throw new Error(`product_research=${p.product_research} builds only from uploaded images or video, so it needs source=image with photos or a video.`);
   }
   if (p.source !== 'cad' && p.meters_per_unit !== undefined) throw new Error('meters_per_unit is accepted only for direct-mesh CAD input.');
@@ -433,7 +459,7 @@ export class PalatialApiError extends Error {
   }
 
   toJSON() {
-    const fields = ['http_status', 'code', 'retryable', 'correlationId', 'reason', 'hint', 'remedy', 'assetId', 'asset_id', 'request_id', 'receipt_file', 'billingMode', 'tokens', 'billing', 'warnings', 'billing_guidance'];
+    const fields = ['http_status', 'code', 'retryable', 'correlationId', 'reason', 'hint', 'remedy', 'assetId', 'asset_id', 'request_id', 'earlier_outcome', 'last_http_status', 'last_code', 'turn_sends', 'receipt_file', 'billingMode', 'tokens', 'billing', 'warnings', 'billing_guidance', 'next_message', 'expected_head'];
     return { message: this.message, ...Object.fromEntries(fields.filter(key => this[key] !== undefined).map(key => [key, this[key]])) };
   }
 }
@@ -452,8 +478,14 @@ async function sha256File(filename) {
   return hash.digest('hex');
 }
 
+/** Keeps a response's Retry-After on the error, for callers that decide whether to resend. */
+function withRetryAfter(error, header) {
+  if (header !== null) Object.defineProperty(error, 'retryAfter', { value: header, enumerable: false });
+  return error;
+}
+
 export class PalatialClient {
-  constructor({ apiKey, baseUrl = DEFAULT_API_URL, fetchImpl = fetch, allowHttpForTests = false, timeoutMs = 30000, autoTimeoutMs = 180000, maxDownloadBytes = 2 * 1024 ** 3, receiptDir = process.env.PALATIAL_STATE_DIR || path.join(homedir(), '.local', 'state', 'palatial-agent') } = {}) {
+  constructor({ apiKey, baseUrl = DEFAULT_API_URL, fetchImpl = fetch, allowHttpForTests = false, timeoutMs = 30000, autoTimeoutMs = 180000, maxDownloadBytes = 2 * 1024 ** 3, receiptDir = process.env.PALATIAL_STATE_DIR || path.join(homedir(), '.local', 'state', 'palatial-agent'), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), hostTimeoutMs, hostMarginMs, now } = {}) {
     if (!apiKey?.trim()) throw new Error('Missing Palatial API key.');
     this.apiKey = apiKey.trim();
     this.base = new URL(baseUrl.endsWith('/') ? baseUrl : baseUrl + '/');
@@ -464,75 +496,98 @@ export class PalatialClient {
     this.autoTimeoutMs = autoTimeoutMs;
     this.maxDownloadBytes = maxDownloadBytes;
     this.receiptDir = receiptDir;
+    this.sleep = sleep;
+    // A verified host tool-call limit (or a library caller's outer deadline) enables automatic Agent
+    // turn recovery; without one each turn is sent once. See agent-turn.js.
+    this.hostTimeoutMs = configuredHostTimeoutMs(hostTimeoutMs);
+    if (hostMarginMs !== undefined) this.hostMarginMs = hostMarginMs;
+    if (now) this.now = now;
   }
 
-  async request(route, { method = 'GET', body, binaryBody, raw = false, idempotencyKey, timeoutMs = this.timeoutMs, structuredErrors = false } = {}) {
+  async request(route, { method = 'GET', body, json, binaryBody, uploadBody, raw = false, idempotencyKey, timeoutMs = this.timeoutMs, signal, structuredErrors = false } = {}) {
     const url = new URL(route, this.base);
     if (url.origin !== this.base.origin || !url.pathname.startsWith(this.base.pathname)) throw new Error('Request is outside the configured API.');
     const headers = { 'x-api-key': this.apiKey, Accept: 'application/json' };
     if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey;
-    if (binaryBody !== undefined) { headers['Content-Type'] = 'application/octet-stream'; headers['Content-Length'] = String(binaryBody.byteLength); }
-    else if (body && !(body instanceof FormData)) headers['Content-Type'] = 'application/json';
+    if (uploadBody) { headers['Content-Type'] = uploadBody.contentType; headers['Content-Length'] = String(uploadBody.length); }
+    else if (binaryBody !== undefined) { headers['Content-Type'] = 'application/octet-stream'; headers['Content-Length'] = String(binaryBody.byteLength); }
+    else if (json !== undefined || (body && !(body instanceof FormData))) headers['Content-Type'] = 'application/json';
     let response;
+    const transfer = uploadBody ? progressUpload(uploadBody.body, uploadBody) : undefined;
     try {
-      response = await this.fetch(url, { method, headers, body: binaryBody !== undefined ? binaryBody : body instanceof FormData ? body : body ? JSON.stringify(body) : undefined, redirect: raw ? 'manual' : 'error', signal: AbortSignal.timeout(timeoutMs) });
-    } catch (error) {
-      const uncertain = method !== 'GET' ? ' The server may have accepted the request. Check your workspace before submitting again; this client does not retry mutations.' : '';
-      throw new Error(safeMessage(error, this.apiKey) + uncertain);
-    }
-    if (raw && response.status >= 300 && response.status < 400) return response;
-    if (!response.ok) {
-      const preserveStructuredError = structuredErrors || route === 'assets/create/auto';
-      const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: 'Access denied or insufficient credits', 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
-      let payload;
-      if (response.status < 500 || preserveStructuredError) {
-        try { payload = await response.json(); } catch { /* Non-JSON errors use the generic fallback. */ }
+      try {
+        response = await this.fetch(url, { method, headers, body: transfer ? transfer.body : binaryBody !== undefined ? binaryBody : json !== undefined ? json : body instanceof FormData ? body : body ? JSON.stringify(body) : undefined, redirect: raw ? 'manual' : 'error', signal: transfer?.signal || signal || (timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs)), ...(transfer ? { duplex: 'half' } : {}) });
+      } catch (error) {
+        const uncertain = method !== 'GET' ? ' The server may have accepted the request. Check your workspace before submitting again; this client does not retry mutations.' : '';
+        throw Object.assign(new Error(safeMessage(error, this.apiKey) + uncertain), { transport: true });
       }
-      if ([402, 403, 409].includes(response.status)) {
-        const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-        const errorDetails = body.error && typeof body.error === 'object' && !Array.isArray(body.error) ? body.error : {};
-        const nestedDetails = errorDetails.details && typeof errorDetails.details === 'object' && !Array.isArray(errorDetails.details) ? errorDetails.details : {};
-        const record = { ...body, ...errorDetails, ...nestedDetails };
-        if (['insufficient_tokens', 'insufficient_credits'].includes(record.code)) {
-          const metadata = safeBillingValue(billingMetadata(record), this.apiKey);
-          const guidance = rejectedCreditGuidance(record, this.base.origin, route === 'assets/create' || route.startsWith('assets/create/'));
-          const tokens = Object.fromEntries(['balance', 'required', 'shortfall']
-            .filter(key => Number.isFinite(record.tokens?.[key]) && (key === 'balance' || record.tokens[key] >= 0))
-            .map(key => [key, record.tokens[key]]));
-          throw new PalatialApiError(`Insufficient credits (HTTP ${response.status}). ${guidance.message}`, {
-            http_status: response.status, code: record.code, reason: guidance.reason,
-            ...(typeof record.billingMode === 'string' ? { billingMode: safeBillingValue(record.billingMode, this.apiKey) } : {}),
-            ...(Object.keys(tokens).length ? { tokens } : {}),
-            ...metadata, billing_guidance: guidance
-          });
+      if (raw && response.status >= 300 && response.status < 400) return response;
+      if (!response.ok) {
+        const preserveStructuredError = structuredErrors || route === 'assets/create/auto';
+        const retryAfter = response.headers.get('retry-after');
+        const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: 'Access denied or insufficient credits', 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
+        let payload;
+        if (response.status < 500 || preserveStructuredError) {
+          try { payload = await response.json(); } catch { /* Non-JSON errors use the generic fallback. */ }
         }
+        if ([402, 403, 409].includes(response.status)) {
+          const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+          const errorDetails = body.error && typeof body.error === 'object' && !Array.isArray(body.error) ? body.error : {};
+          const nestedDetails = errorDetails.details && typeof errorDetails.details === 'object' && !Array.isArray(errorDetails.details) ? errorDetails.details : {};
+          const record = { ...body, ...errorDetails, ...nestedDetails };
+          if (['insufficient_tokens', 'insufficient_credits'].includes(record.code)) {
+            const metadata = safeBillingValue(billingMetadata(record), this.apiKey);
+            const guidance = rejectedCreditGuidance(record, this.base.origin, route === 'assets/create' || route.startsWith('assets/create/'));
+            const tokens = Object.fromEntries(['balance', 'required', 'shortfall']
+              .filter(key => Number.isFinite(record.tokens?.[key]) && (key === 'balance' || record.tokens[key] >= 0))
+              .map(key => [key, record.tokens[key]]));
+            throw withRetryAfter(new PalatialApiError(`Insufficient credits (HTTP ${response.status}). ${guidance.message}`, {
+              // Routes with structured errors keep the server's own refusal reason; billing_guidance.reason still names the credit kind.
+              http_status: response.status, code: record.code,
+              reason: structuredErrors && typeof record.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(record.reason) ? record.reason : guidance.reason,
+              ...(typeof record.billingMode === 'string' ? { billingMode: safeBillingValue(record.billingMode, this.apiKey) } : {}),
+              ...(Object.keys(tokens).length ? { tokens } : {}),
+              ...metadata, billing_guidance: guidance
+            }), retryAfter);
+          }
+        }
+        const detail = response.status < 500 || preserveStructuredError ? apiErrorDetail(payload, this.apiKey) : '';
+        if (preserveStructuredError && typeof payload?.code === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(payload.code)) {
+          throw withRetryAfter(new PalatialApiError(`${reason} (HTTP ${response.status}).${detail}`, {
+            http_status: response.status, code: payload.code,
+            ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
+            ...(typeof payload.correlationId === 'string' && /^[A-Za-z0-9._:-]{1,192}$/.test(payload.correlationId) ? { correlationId: payload.correlationId } : {}),
+            ...(typeof payload.hint === 'string' ? { hint: safeMessage(new Error(payload.hint), this.apiKey).slice(0, 2000) } : {}),
+            ...(typeof payload.remedy === 'string' ? { remedy: safeMessage(new Error(payload.remedy), this.apiKey).slice(0, 2000) } : {}),
+            ...(typeof payload.assetId === 'string' && assetIdSchema.safeParse(payload.assetId).success ? { assetId: payload.assetId, asset_id: payload.assetId } : {}),
+            ...(typeof payload.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(payload.reason) ? { reason: payload.reason } : {}),
+            ...(typeof payload.expected_head === 'string' && /^sha256:[a-f0-9]{64}$/.test(payload.expected_head) ? { expected_head: payload.expected_head } : {}),
+            ...(payload.next_message && typeof payload.next_message === 'object' && !Array.isArray(payload.next_message) ? { next_message: safeBillingValue(payload.next_message, this.apiKey) } : {})
+          }), retryAfter);
+        }
+        const error = new Error(`${reason} (HTTP ${response.status}).${detail}${method !== 'GET' && response.status >= 500 ? ' Submission outcome is uncertain; inspect your workspace before retrying.' : ''}`);
+        error.status = response.status;
+        throw withRetryAfter(error, retryAfter);
       }
-      const detail = response.status < 500 || preserveStructuredError ? apiErrorDetail(payload, this.apiKey) : '';
-      if (preserveStructuredError && typeof payload?.code === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(payload.code)) {
-        throw new PalatialApiError(`${reason} (HTTP ${response.status}).${detail}`, {
-          http_status: response.status, code: payload.code,
-          ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
-          ...(typeof payload.correlationId === 'string' && /^[A-Za-z0-9._:-]{1,192}$/.test(payload.correlationId) ? { correlationId: payload.correlationId } : {}),
-          ...(typeof payload.hint === 'string' ? { hint: safeMessage(new Error(payload.hint), this.apiKey).slice(0, 2000) } : {}),
-          ...(typeof payload.remedy === 'string' ? { remedy: safeMessage(new Error(payload.remedy), this.apiKey).slice(0, 2000) } : {}),
-          ...(typeof payload.assetId === 'string' && assetIdSchema.safeParse(payload.assetId).success ? { assetId: payload.assetId, asset_id: payload.assetId } : {})
-        });
-      }
-      const error = new Error(`${reason} (HTTP ${response.status}).${detail}${method !== 'GET' && response.status >= 500 ? ' Submission outcome is uncertain; inspect your workspace before retrying.' : ''}`);
-      error.status = response.status;
-      throw error;
-    }
-    if (raw) return response;
-    try { return sanitizeBillingFields(await response.json(), this.apiKey); } catch { throw new Error('Palatial returned an invalid JSON response. For a create request, inspect your workspace before submitting again.'); }
+      if (raw) return response;
+      try { return sanitizeBillingFields(await response.json(), this.apiKey); } catch { throw Object.assign(new Error('Palatial returned an invalid JSON response. For a create request, inspect your workspace before submitting again.'), { invalidResponse: true }); }
+    } finally { transfer?.close(); }
   }
 
   createScene(input) { return createScene(this, input); }
   createAuto(input) { return createAuto(this, input); }
+  /** Reads a scene, including `next_message` (what a message sent now would do). */
   getScene(sceneId) { return getScene(this, sceneId); }
+  /** Sends `{ text, requestId?, confirmSpend?, expectedHead?, regenerateObjects? }` to a scene; see messageScene in scenes.js. */
+  messageScene(sceneId, input) { return messageScene(this, sceneId, input); }
+  /** @deprecated Lists through the legacy listing route; keep the scene_id returned by createScene instead. */
   listScenes(input) { return listScenes(this, input); }
+  /** @deprecated Use messageScene. */
   answerScene(input) { return answerScene(this, input); }
   cancelScene(sceneId) { return cancelScene(this, sceneId); }
+  /** @deprecated Use messageScene. */
   recoverScene(input) { return recoverScene(this, input); }
+  /** @deprecated Use messageScene with confirmSpend. */
   retrySceneStart(input) { return retrySceneStart(this, input); }
   downloadScene(input) { return downloadScene(this, input); }
 
@@ -618,14 +673,14 @@ export class PalatialClient {
 
   uploadAgentSource(input) { return uploadAgentSource(this, input); }
 
-  startAgentWithFiles(input) {
-    const { files, ...intent } = input;
-    return submitAgentWithFiles(this, { ...agentTurnSchema.parse(intent), files });
+  /** `startedAt` is the caller's entry time on this client's clock (MCP tool entry), for the host window. */
+  startAgentWithFiles(input, { startedAt } = {}) {
+    const { files, ...intent } = withoutRetiredIntent(input);
+    return submitAgentWithFiles(this, { ...agentTurnSchema.parse(intent), files }, { startedAt });
   }
 
-  startAgentTurn(input) {
-    const body = agentTurnSchema.parse(input);
-    return this.request('agent', { method: 'POST', body, structuredErrors: true });
+  startAgentTurn(input, { startedAt } = {}) {
+    return submitAgentTurn(this, agentTurnSchema.parse(withoutRetiredIntent(input)), { startedAt });
   }
 
   getAgentTurn(turnId) {
@@ -655,6 +710,10 @@ export class PalatialClient {
       }
     }
     if (status === 'READY') result.ready_means = 'Generation is complete. Inspect details.media for mesh, texture and export availability; READY does not promise every representation. Inspect validation evidence and test in your target simulator.';
+    if (status === 'REVIEW') result.review_guidance = {
+      message: 'This attempt did not finish cleanly and Palatial staff are reviewing it. It is held, not lost: the same asset becomes READY or PROCESSING_FAILED once reviewed, usually within about two hours.',
+      next_steps: ['Keep this asset ID and poll it at a relaxed interval.', 'Do not create a replacement or reprocess automatically; that starts a separate paid build.', 'Cancel is accepted if the user no longer wants this asset.']
+    };
     if (status === 'PROCESSING_FAILED') result.failure_guidance = {
       message: 'Processing failed. Preserve this asset ID and inspect the dashboard or available validation evidence.',
       failed_stage: record.processingSummary?.failedStageKey || record.failedStageKey || record.failed_stage || record.stage || null,
@@ -680,7 +739,7 @@ export class PalatialClient {
       if (job.id !== id || job.assetId !== assetId) throw new Error('Generation job does not match this asset.');
       const keys = ['id', 'assetId', 'assetStatus', 'status', 'automation', 'progress', 'error', 'message', 'question', 'completion', 'recoveries', 'billing'];
       return { ...safeBillingValue(Object.fromEntries(keys.filter(key => job[key] !== undefined).map(key => [key, job[key]])), this.apiKey),
-        guidance: job.status === 'failed' ? 'The native research/build job failed; the asset status may still be INIT. Preserve both IDs and report its error. Do not create a replacement or retry automatically.' : 'Research/build status is separate from the asset and Queue status. A question or automation.blocked needs attention; inspect this same job in the dashboard.' };
+        guidance: job.status === 'failed' ? 'The native research/build job failed; the asset status may still be INIT. Preserve both IDs and report its error. Do not create a replacement or retry automatically.' : 'This status tracks the research/build job. Check asset status for simulation progress. A question or automation.blocked needs attention; inspect this same job in the dashboard.' };
     } catch (error) {
       return { id, status: 'unavailable', message: safeMessage(error, this.apiKey), guidance: 'Native generation status could not be verified; the asset status remains authoritative for its own pipeline. Inspect the same asset in the dashboard.' };
     }
@@ -738,6 +797,21 @@ export class PalatialClient {
   async cancel(assetId) {
     assetIdSchema.parse(assetId);
     return this.request(`assets/${assetId}/cancel-processing`, { method: 'DELETE' });
+  }
+
+  async archiveAsset(assetId) {
+    assetIdSchema.parse(assetId);
+    return this.request(`assets/${assetId}/archive`, { method: 'DELETE', structuredErrors: true });
+  }
+
+  async unarchiveAsset(assetId) {
+    assetIdSchema.parse(assetId);
+    return this.request(`assets/${assetId}/unarchive`, { method: 'POST', structuredErrors: true });
+  }
+
+  async retryExport(assetId) {
+    assetIdSchema.parse(assetId);
+    return this.request(`assets/${assetId}/retry-export`, { method: 'POST', structuredErrors: true });
   }
 
   async download(assetId, outputDir, { allowFailedExport = false } = {}) {

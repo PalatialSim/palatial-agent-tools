@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { assertLocalPath, assertPublicHttpsUrl, assertResolvedDirectory, digestHandle, digestRegularFile, openRegularFile, readCappedRegularFile, readExact, redactUrlSecrets, resolveOutputDirectory } from './input-guards.js';
 
-export const sceneIdSchema = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Scene ID must be a 24-character ObjectId.');
+export const sceneIdSchema = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Scene ID must be a 24-character hex ID.');
 export const sceneDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/, 'Expected a SHA-256 version or head.');
 const provenance = z.enum(['user_selected', 'user_stated', 'approved_default']);
 export const sceneChildIntentSchema = z.object({
@@ -16,7 +16,6 @@ export const sceneChildIntentSchema = z.object({
   provenance: z.object({ bodyType: provenance, objectBehavior: provenance, packageTarget: provenance, runSimulation: provenance }).strict()
 }).strict().describe('Shared Dashboard child intent: object behavior, simulator target, physics validation and the origin of each choice.');
 export const sceneOptionsSchema = z.object({
-  object_build_mode: z.literal('mock_mad_max').describe('Dev acceptance only: fixture objects through the real scene order and delivery path. The scene director can still incur charges.').optional(),
   max_object_builds: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).describe('Maximum object builds allowed for this scene.').optional(),
   child_intent: sceneChildIntentSchema.optional(),
   allowed_routes: z.array(z.enum(['diffusion', 'parametric', 'mad_max'])).min(1).max(3).refine(routes => new Set(routes).size === routes.length, 'Routes must be distinct.').optional(),
@@ -26,14 +25,42 @@ export const sceneSourceSchema = z.object({
   key: z.string().min(1).max(1024), filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/), mediaType: z.string().min(1).max(128),
   sha256: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().positive().max(1_000_000_000)
 }).strict();
+const sourceTypes = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.dng': 'image/x-adobe-dng',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.insv': 'video/x-insv',
+  '.pdf': 'application/pdf',
+  '.ply': 'application/x-ply',
+  '.splat': 'application/x-splat',
+  '.spz': 'application/x-spz',
+  '.ksplat': 'application/x-ksplat',
+  '.npy': 'application/x-npy',
+  '.pcd': 'application/x-pcd',
+  '.las': 'application/vnd.las',
+  '.laz': 'application/x-laszip',
+  '.e57': 'application/x-e57'
+};
+const startSourceMediaTypes = [...new Set(Object.values(sourceTypes)), 'application/octet-stream'];
+
 export const legacyCreateSceneSchema = z.object({
   workspace: sceneIdSchema.describe('Workspace ID authorized by the configured API key.'),
   request_id: z.string().uuid().describe('Stable UUID for this scene. Preserve it across uncertain outcomes; do not generate a replacement UUID to retry.'),
   description: z.string().trim().min(1).max(4000).describe('Scene reconstruction instructions, dimensions and intended use, up to 4000 characters.'),
-  source_paths: z.array(z.string().min(1)).max(32).describe('Local photos, MP4/MOV/WebM videos or PDF/image floor plans; at most 32 combined sources, each at most 1 GB (1,000,000,000 bytes). Only these named files are uploaded.').optional(),
+  source_paths: z.array(z.string().min(1)).max(32).describe('Local scene sources: photos (PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG), videos (MP4, MOV, MKV, WebM, INSV), documents (PDF), or 3D scans, point clouds and splats (PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ, E57); at most 32 combined sources, each at most 1 GB (1,000,000,000 bytes). Only these named files are uploaded.').optional(),
   sources: z.array(sceneSourceSchema).max(32).describe('Previously uploaded source descriptors owned by this scene, for resuming a draft. External URLs are not accepted.').optional(),
   floor_plan: z.string().min(1).max(128).describe('Exact filename of the source that serves as the floor plan.').optional(),
-  confirm_spend: z.literal(true).describe('Explicit user authorization to incur director and object charges. Obtain authorization before calling.'),
+  confirm_spend: z.literal(true).describe('Explicit user authorization to incur director and object charges. Obtain authorization before calling. Sent to the server, which accepts only true.'),
   options: sceneOptionsSchema.optional()
 }).strict().superRefine((input, ctx) => {
   const names = [...(input.source_paths || []).map(file => path.basename(file)), ...(input.sources || []).map(source => source.filename)];
@@ -47,20 +74,28 @@ const startSourceUrl = z.url().superRefine((value, ctx) => {
 });
 const startSourceSchema = z.object({
   filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
-  media_type: z.enum(['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'video/mp4', 'video/quicktime', 'video/webm']),
+  media_type: z.enum(startSourceMediaTypes),
   url: startSourceUrl
 }).strict();
 export const createSceneSchema = legacyCreateSceneSchema.safeExtend({
-  sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type. Previously uploaded descriptors are deprecated.').optional(),
+  sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type (images, videos, PDF documents, or 3D scans, point clouds and splats). Previously uploaded descriptors are deprecated.').optional(),
   auto_continue: z.boolean().default(false).describe('Automatically continue checkpoints and continuation questions with the original instructions. Defaults to false.')
 });
 export const listScenesSchema = z.object({ workspace: sceneIdSchema, limit: z.number().int().min(1).max(100).optional(), before: sceneIdSchema.describe('Pagination cursor returned as next_cursor.').optional() }).strict();
-export const answerSceneSchema = z.object({ scene_id: sceneIdSchema, expected_head: sceneDigestSchema.describe('Exact input.expected_head from the latest scene read; prevents answering a stale question.'), instruction: z.string().trim().min(1).max(4000).describe('Answer or clarification for the current scene question, up to 4000 characters.') }).strict();
-export const recoverSceneSchema = z.object({ scene_id: sceneIdSchema, expected_head: sceneDigestSchema.describe('Exact input.expected_head from the current scene report, including a recovery checkpoint with no question; the server validates recoverability.') }).strict();
+const aliasConfirmSpend = z.literal(true).describe('Required when the scene has settled (stopped, delivered or on its best checkpoint), because continuing it starts new paid work.').optional();
+export const answerSceneSchema = z.object({ scene_id: sceneIdSchema, expected_head: sceneDigestSchema.describe('Exact input.expected_head from the latest scene read; prevents answering a stale question.'), instruction: z.string().trim().min(1).max(4000).describe('Answer or clarification for the current scene question, up to 4000 characters.'), confirm_spend: aliasConfirmSpend }).strict();
+export const recoverSceneSchema = z.object({ scene_id: sceneIdSchema, expected_head: sceneDigestSchema.describe('Exact input.expected_head from the current scene report, including a recovery checkpoint with no question; the server validates recoverability.'), confirm_spend: aliasConfirmSpend }).strict();
+export const sceneObjectIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 'Invalid scene object ID.');
+export const messageSceneSchema = z.object({
+  text: z.string().trim().min(1).max(4000).describe('Message for the scene, up to 4000 characters. Required when next_message.requires_text is true: always for relay and answer, and for continue when the ending takes an answer. Optional for resume; refused by retry_start (next_message.accepts_text false) with scene_message_text_not_accepted.').optional(),
+  requestId: z.string().uuid().describe('Stable UUID for this message. The same ID and body replay the stored receipt; a new UUID is a new message.').optional(),
+  confirmSpend: z.literal(true).describe('Required when next_message.requires_confirm_spend is true (continuing a settled scene, retrying a refused start). Ignored otherwise.').optional(),
+  expectedHead: sceneDigestSchema.describe('Optional next_message.expected_head. The message is refused with 409 scene_head_moved when the scene has moved to another head, and with 409 scene_head_not_applicable when the scene now takes the message without a head (relay, retry_start); omit it when next_message.expected_head is null.').optional(),
+  regenerateObjects: z.array(sceneObjectIdSchema).min(1).max(1000).describe('Failed or dropped object IDs from next_message.regenerable_objects to rebuild; only with next_message.action continue, so it always needs confirmSpend.').optional()
+}).strict().refine(input => !input.regenerateObjects || input.confirmSpend === true, { path: ['confirmSpend'], message: 'Rebuilding objects is new paid work: regenerateObjects needs confirmSpend: true.' });
 export const retrySceneStartSchema = z.object({ scene_id: sceneIdSchema, confirm_spend: z.literal(true).describe('Explicit spending authorization for retrying the frozen confirmed start; the server must prove no native execution occurred.') }).strict();
-export const downloadSceneSchema = z.object({ scene_id: sceneIdSchema, output_dir: z.string().min(1), version: sceneDigestSchema.describe('Optional exact download.version. Omit to download the current accepted package.').optional() }).strict();
+export const downloadSceneSchema = z.object({ scene_id: sceneIdSchema, output_dir: z.string().min(1), version: sceneDigestSchema.describe('Optional exact version. Checkpoint mode requires the current checkpoint_download.version.').optional(), checkpoint: z.boolean().describe('Download the current viewing/editing checkpoint instead of the accepted simulator export.').optional() }).strict();
 
-const sourceTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
 const inlineLimit = 32 * 1024 ** 2;
 const receiptLimit = 64 * 1024;
 const route = id => `scene-generations/${sceneIdSchema.parse(id)}`;
@@ -68,7 +103,7 @@ const route = id => `scene-generations/${sceneIdSchema.parse(id)}`;
 async function inspectSource(filename) {
   assertLocalPath(filename);
   const mediaType = sourceTypes[path.extname(filename).toLowerCase()];
-  if (!mediaType) throw new Error('Scene sources support PNG, JPEG, WebP, PDF, MP4, MOV and WebM.');
+  if (!mediaType) throw new Error('Scene sources support PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG, MP4, MOV, MKV, WebM, INSV, PDF, PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ and E57.');
   let opened;
   try { opened = await openRegularFile(filename); }
   catch (error) {
@@ -197,14 +232,78 @@ export async function createScene(client, input) {
   }
   } finally { await closeSources(files); }
 }
+/**
+ * Reads a scene. The body includes `next_message`, which says what a message sent now would do
+ * (`relay`, `answer`, `resume`, `continue`, `retry_start` or `none`), whether it needs text or
+ * `confirm_spend`, and the `expected_head` to pin it to. `next_message` is null only when the
+ * server could not read the scene's state.
+ */
 export function getScene(client, sceneId) { return client.request(route(sceneId)); }
+/**
+ * Sends one message to a scene (`POST scene-generations/{id}/messages`). The server decides the effect from
+ * the scene's state, in this order, and shows it beforehand as `next_message.action`:
+ * - `retry_start`: a start refused before any run is retried with its original request; it takes no `text`;
+ *   needs `confirmSpend`; result `start_retried`.
+ * - `answer`: the scene waits on its question; `text` is the answer; result `answered`.
+ * - `resume`: the scene is parked at a checkpoint that takes no answer; `text` goes to its director; result `resumed`.
+ * - `relay`: the scene is running; `text` goes to its director; result `relayed`, or `queued` until it can take it.
+ * - `continue`: the scene ended (delivered, best checkpoint, stopped, held in review) and can be continued; the whole
+ *   scene continues as new paid work and needs `confirmSpend`; `text` is required when the ending takes an answer
+ *   (`next_message.requires_text`); `regenerateObjects` only applies here; result `continued`.
+ * - `none`: refused with 409 `scene_not_messageable` and a `reason` (403 `insufficient_tokens` with reason
+ *   `scene_message_insufficient_tokens` for a missing balance).
+ * The server then checks, in order: a head where the action takes none (409 `scene_head_not_applicable`), a stale head
+ * (409 `scene_head_moved`, with the current `expected_head`), required `text` (400 `scene_message_text_required`), text
+ * the action does not take (400 `scene_message_text_not_accepted`), `regenerate_objects` (409
+ * `scene_object_regeneration_unavailable`) and spend consent (409 `confirm_spend_required`). Every 409 and 400 refusal
+ * above carries `next_message`, kept on the error. A message never stops a scene.
+ * The receipt is `{ scene_id, message, scene }`; `message` has `request_id`, `action`, `expected_head`,
+ * `instruction_applied`, `guidance_status`, `regenerate_objects`, `price_basis`, `replayed` and `at`.
+ * Omitting `requestId` generates one; it is returned on the receipt and on errors. The same ID and body replay the
+ * receipt; a refusal (HTTP 4xx) records nothing, so a corrected request may reuse the ID, except after 409
+ * `request_id_reused`. After 503 `scene_message_unconfirmed` or a lost response, send the same ID and body again.
+ * A 403 `insufficient_tokens` refusal starts nothing and never resumes on its own: top up, then send the message again.
+ */
+export async function messageScene(client, sceneId, input = {}) {
+  const id = sceneIdSchema.parse(sceneId);
+  const p = messageSceneSchema.parse(input);
+  const requestId = p.requestId ?? randomUUID();
+  const body = {
+    request_id: requestId,
+    ...(p.text !== undefined ? { text: p.text } : {}),
+    ...(p.confirmSpend ? { confirm_spend: true } : {}),
+    ...(p.expectedHead ? { expected_head: p.expectedHead } : {}),
+    ...(p.regenerateObjects ? { regenerate_objects: p.regenerateObjects } : {})
+  };
+  try { return await client.request(`${route(id)}/messages`, { method: 'POST', body, structuredErrors: true }); }
+  catch (error) {
+    error.request_id = requestId;
+    const status = error.http_status ?? error.status;
+    if (error.code === 'request_id_reused') {
+      error.message = `${error.message} Message request_id ${requestId} belongs to a different message; send this one under a new request_id.`;
+    } else if (Number.isInteger(status) && status < 500) {
+      // A refused message leaves no record on the scene, so nothing resumes or replays by itself.
+      if (error.billing_guidance) {
+        error.billing_guidance = { ...error.billing_guidance, message: 'Nothing was sent to the scene. Top up the shared organization/workspace balance in the Palatial dashboard so the net balance is above zero, then send the message again; the same request_id may be reused.' };
+        error.message = `Insufficient credits (HTTP ${status}). ${error.billing_guidance.message}`;
+      }
+      error.message = `${error.message} Message request_id ${requestId} was refused and nothing was recorded; the same request_id may carry a corrected message.`;
+    } else {
+      error.message = `${error.message} Message request_id ${requestId}: the outcome is unknown; send the same request_id and body again to learn it. A new request_id is a new message.`;
+    }
+    throw error;
+  }
+}
 export function listScenes(client, input) {
   const { workspace, ...query } = listScenesSchema.parse(input);
   return client.request(`workspaces/${workspace}/scene-generations${Object.keys(query).length ? `?${new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]))}` : ''}`);
 }
+/** @deprecated Use messageScene; kept working as an alias of a message that answers or continues. */
 export function answerScene(client, input) { const { scene_id, ...body } = answerSceneSchema.parse(input); return client.request(`${route(scene_id)}/answer`, { method: 'POST', body }); }
 export function cancelScene(client, sceneId) { return client.request(`${route(sceneId)}/stop`, { method: 'POST', body: {} }); }
+/** @deprecated Use messageScene without text; kept working as an alias of a message that resumes or continues. */
 export function recoverScene(client, input) { const { scene_id, ...body } = recoverSceneSchema.parse(input); return client.request(`${route(scene_id)}/recover`, { method: 'POST', body }); }
+/** @deprecated Use messageScene with confirmSpend when next_message.action is retry_start. */
 export function retrySceneStart(client, input) { const { scene_id, ...body } = retrySceneStartSchema.parse(input); return client.request(`${route(scene_id)}/retry-start`, { method: 'POST', body }); }
 function publishedReceipt(receipt, extras) {
   const output = {
@@ -230,15 +329,19 @@ async function assertMissing(filename) {
   catch (error) { if (error.code === 'ENOENT') return; throw error; }
   throw new Error('Output already exists. Choose a new output directory.');
 }
-async function confirmedVersion(client, sceneId) {
-  const parsed = sceneDigestSchema.safeParse((await getScene(client, sceneId))?.download?.version);
+async function confirmedVersion(client, sceneId, checkpoint = false) {
+  const report = await getScene(client, sceneId);
+  const parsed = sceneDigestSchema.safeParse((checkpoint ? report?.checkpoint_download : report?.download)?.version);
   return parsed.success ? parsed.data : null;
 }
 export async function downloadScene(client, input) {
-  const { scene_id, output_dir, version: requestedVersion } = downloadSceneSchema.parse(input);
+  const { scene_id, output_dir, version: requestedVersion, checkpoint = false } = downloadSceneSchema.parse(input);
   const directory = await resolveOutputDirectory(output_dir);
-  const version = requestedVersion || sceneDigestSchema.parse((await getScene(client, scene_id)).download?.version);
-  const stem = `${scene_id}-scene-${version.slice(7, 19)}`;
+  const reported = checkpoint ? await confirmedVersion(client, scene_id, true) : null;
+  if (checkpoint && !reported) throw new Error('No checkpoint download is currently available for this scene.');
+  if (checkpoint && requestedVersion && requestedVersion !== reported) throw new Error('The scene checkpoint version changed. Refresh and try again.');
+  const version = checkpoint ? reported : requestedVersion || sceneDigestSchema.parse((await getScene(client, scene_id)).download?.version);
+  const stem = `${scene_id}-${checkpoint ? 'checkpoint' : 'scene'}-${version.slice(7, 19)}`;
   const destination = path.join(directory, `${stem}.zip`);
   const receiptPath = path.join(directory, `${stem}-receipt.json`);
   const loaded = await loadReceipt(receiptPath);
@@ -250,11 +353,11 @@ export async function downloadScene(client, input) {
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (info) {
       if (info.isSymbolicLink() || !info.isFile()) throw new Error('Scene archive must be a regular file before it can be reused.');
-      if (!Number.isSafeInteger(receipt.bytes) || receipt.bytes < 1 || receipt.bytes > client.maxDownloadBytes || info.size > client.maxDownloadBytes) throw new Error('Scene archive exceeds the client download limit.');
+      if (!Number.isSafeInteger(receipt.bytes) || receipt.bytes < 1 || !Number.isSafeInteger(info.size)) throw new Error('Scene archive size is invalid.');
       if (info.size === receipt.bytes) {
-        const archived = await digestRegularFile(destination, client.maxDownloadBytes);
-        if (archived.sha256 === receipt.sha256 && (!requestedVersion || await confirmedVersion(client, scene_id) === version)) {
-          return publishedReceipt({ scene_id, version, file: destination, sha256: archived.sha256, bytes: archived.size, downloaded_at: receipt.downloaded_at, api_origin: client.base.origin }, { receipt_file: receiptPath, cached: true });
+        const archived = await digestRegularFile(destination, receipt.bytes);
+        if (archived.sha256 === receipt.sha256 && (checkpoint || !requestedVersion || await confirmedVersion(client, scene_id) === version)) {
+          return publishedReceipt({ scene_id, version, file: destination, sha256: archived.sha256, bytes: archived.size, downloaded_at: receipt.downloaded_at, api_origin: client.base.origin }, { receipt_file: receiptPath, cached: true, ...(checkpoint ? { package_kind: 'checkpoint' } : {}) });
         }
       }
     }
@@ -265,22 +368,32 @@ export async function downloadScene(client, input) {
   await assertResolvedDirectory(directory);
   const file = await open(destination, 'wx', 0o600);
   let complete = false;
+  let response;
+  const controller = new AbortController();
+  let idleTimer;
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(new Error('Scene download timed out without progress.')), 60000);
+    idleTimer.unref?.();
+  };
   try {
-    const response = await client.request(`${route(scene_id)}/download?version=${encodeURIComponent(version)}`, { raw: true });
+    // A progressing archive may take longer than the JSON request deadline.
+    armIdle();
+    response = await client.request(`${route(scene_id)}/${checkpoint ? 'checkpoint-download' : 'download'}?version=${encodeURIComponent(version)}`, { raw: true, timeoutMs: null, signal: controller.signal });
     // The API streams the accepted archive; it never requires credentialed redirects.
     if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('Scene download did not return an archive.');
     if (response.headers.get('etag') !== `"${version}"`) throw new Error('Scene archive ETag does not match the requested delivery version.');
     const lengthHeader = response.headers.get('content-length');
     const expectedBytes = Number(lengthHeader);
     if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error('Scene archive Content-Length is missing or invalid.');
-    if (expectedBytes > client.maxDownloadBytes) throw new Error('Scene archive exceeds the client download limit.');
     const hash = createHash('sha256');
     let bytes = 0;
     let signature = Buffer.alloc(0);
     for await (const chunk of response.body) {
+      armIdle();
       bytes += chunk.byteLength;
-      if (bytes > client.maxDownloadBytes) throw new Error('Scene archive exceeds the client download limit.');
-      if (signature.length < 4) signature = Buffer.concat([signature, Buffer.from(chunk)]).subarray(0, 4);
+      if (bytes > expectedBytes) throw new Error('Scene archive byte count exceeds Content-Length.');
+      if (signature.length < 4) signature = Buffer.concat([signature, Buffer.from(chunk.subarray(0, 4 - signature.length))]);
       hash.update(chunk);
       await file.writeFile(chunk);
     }
@@ -292,6 +405,16 @@ export async function downloadScene(client, input) {
     const receipt = { scene_id, version, file: destination, sha256, bytes, downloaded_at: new Date().toISOString(), api_origin: client.base.origin, validation: 'not_inspected', simulator_acceptance: 'not_tested' };
     await writeFile(receiptPath, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     complete = true;
-    return publishedReceipt(receipt, { receipt_file: receiptPath, cached: false });
-  } finally { await file.close(); if (!complete) await unlink(destination).catch(() => {}); }
+    return publishedReceipt(receipt, { receipt_file: receiptPath, cached: false, ...(checkpoint ? { package_kind: 'checkpoint' } : {}) });
+  } finally {
+    clearTimeout(idleTimer);
+    if (!complete) {
+      controller.abort();
+      // Header failures leave a response that was never iterated. Cancel it as
+      // well as aborting fetch; an already-locked/closed stream may reject.
+      try { await response?.body?.cancel(); } catch { /* already locked or closed */ }
+    }
+    try { await file.close(); }
+    finally { if (!complete) await unlink(destination).catch(() => {}); }
+  }
 }

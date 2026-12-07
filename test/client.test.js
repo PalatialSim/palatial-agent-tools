@@ -82,12 +82,13 @@ test('workspace enumeration establishes connectivity but does not assert create 
 
 test('status polling preserves processing and export phases without inferring completion', async t => {
   const record = { status: 'PROCESSING_IMPORT', progress: 84,
-    processingSummary: { runId: 'run-1', currentStageKey: 'export', runStatus: 'running' },
+    processingSummary: { runId: 'run-1', executionId: 'exec-2', executor: 'hosted', currentStageKey: 'export', runStatus: 'running' },
     export: { status: 'PROCESSING' } };
   const { client } = await fixture(t, async () => json(record));
   const result = await client.getAsset('asset-1');
   assert.equal(result.status, 'PROCESSING_IMPORT');
   assert.deepEqual(result.details, record);
+  assert.doesNotMatch(JSON.stringify(result), /"[^"]*queue[^"]*"\s*:/i);
 });
 
 test('READY retains per-media availability without promising all downloads', async t => {
@@ -340,8 +341,8 @@ test('product_research reaches an image Mad Max create and is refused where it w
   }
   for (const [request, message] of [
     [{ ...basic, shape_model: 'parametric', effort: 'mad_max', product_research: 'specs_only' }, /needs source=image/],
-    [{ ...basic, source: 'image', image_path: image, shape_model: 'parametric', effort: 'low', product_research: 'off' }, /effort=mad_max only/],
-    [{ ...basic, source: 'image', image_path: image, product_research: 'off' }, /effort=mad_max only/]
+    [{ ...basic, source: 'image', image_path: image, shape_model: 'parametric', effort: 'low', product_research: 'off' }, /needs mode=parametric/],
+    [{ ...basic, source: 'image', image_path: image, product_research: 'off' }, /other routes do not research/]
   ]) {
     await assert.rejects(client.create(request), message);
   }
@@ -761,16 +762,30 @@ test('Agent turns use the public owner routes and replay identical request ident
     return init.method === 'POST' ? json(receipt, 202) : json({ ...receipt, status: 'completed', reply: 'Native continuation active', automation: { state: 'active' }, media: { texture: { state: 'unavailable' } } });
   });
   const input = { requestId: 'request-1', assetId: 'asset-1', message: 'Make this chair taller.' };
-  assert.deepEqual(await client.startAgentTurn(input), receipt);
+  assert.deepEqual(await client.startAgentTurn(input), { ...receipt, request_id: input.requestId });
   await client.startAgentTurn(input);
   assert.equal(calls[0].body, calls[1].body);
-  assert.deepEqual(JSON.parse(calls[0].body), input);
-  assert.match(calls[0].url, /\/external\/agent$/);
+  assert.deepEqual(JSON.parse(calls[0].body), { requestId: input.requestId, message: input.message });
+  assert.match(calls[0].url, /\/external\/assets\/asset-1\/agent$/);
   const result = await client.getAgentTurn(receipt.id);
   assert.match(calls[2].url, /\/external\/agent\/turn-1$/);
   assert.equal(result.automation.state, 'active');
   assert.equal(calls.length, 3);
   await assert.rejects(async () => client.getAgentTurn('../escape'));
+});
+
+test('new-asset turns keep the creation route and a retired intent is dropped before transport', async t => {
+  const calls = [];
+  const { client } = await fixture(t, async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return json({ id: 'turn-2' }, 202);
+  });
+  await client.startAgentTurn({ requestId: 'new-1', message: 'Make a red chair.' });
+  await client.startAgentTurn({ requestId: 'edit-1', assetId: 'asset-1', intent: 'variant', message: 'Create a variant of it.' });
+  assert.match(calls[0].url, /\/external\/agent$/);
+  assert.deepEqual(calls[0].body, { requestId: 'new-1', message: 'Make a red chair.' });
+  assert.match(calls[1].url, /\/external\/assets\/asset-1\/agent$/);
+  assert.deepEqual(calls[1].body, { requestId: 'edit-1', message: 'Create a variant of it.' });
 });
 
 test('Agent turn errors preserve public code and actionable hint without retrying', async t => {
@@ -811,7 +826,7 @@ test('Agent intent rejects removed manual and execution policy fields', async t 
   assert.equal(calls, 0);
 });
 
-test('Agent SDK forwards omitted request identity on every call without mutating the input', async t => {
+test('Agent SDK generates one request identity per omitted-ID call, returns it, and leaves the input unchanged', async t => {
   const bodies = [];
   const { client } = await fixture(t, async (_url, init) => {
     bodies.push(JSON.parse(init.body));
@@ -821,7 +836,9 @@ test('Agent SDK forwards omitted request identity on every call without mutating
   const first = await client.startAgentTurn(input);
   const second = await client.startAgentTurn(input);
   assert.notEqual(first.id, second.id);
-  assert.deepEqual(bodies, [{ message: input.message }, { message: input.message }]);
+  assert.notEqual(bodies[0].requestId, bodies[1].requestId);
+  assert.deepEqual(bodies.map(body => body.message), [input.message, input.message]);
+  assert.deepEqual([first.request_id, second.request_id], bodies.map(body => body.requestId));
   assert.equal(Object.hasOwn(input, 'requestId'), false);
 });
 
@@ -852,4 +869,15 @@ test('creation preserves long descriptions and relays server length refusals onc
     return json({ message: 'Description is too long (max 4000 characters)' }, 400);
   });
   await assert.rejects(rejected.client.create({ ...basic, description }), /Description is too long/);
+});
+
+test('generic requests no longer replay RUN_RETRY_STARTING: only audited Agent turns may resend', async t => {
+  const calls = [];
+  const starting = () => new Response(JSON.stringify({ code: 'RUN_RETRY_STARTING', retryable: true }), { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } });
+  const { client } = await fixture(t, async (_url, init) => { calls.push(init); return starting(); }, { sleep: async () => {}, hostTimeoutMs: 600_000 });
+  await assert.rejects(client.request('variants/batch', { method: 'POST', body: { message: 'Build it' }, idempotencyKey: 'request-1', structuredErrors: true }), error => error.code === 'RUN_RETRY_STARTING');
+  await assert.rejects(client.request('agent', { method: 'POST', body: { requestId: 'r-1', message: 'Build it' }, structuredErrors: true }), error => error.code === 'RUN_RETRY_STARTING');
+  const form = new FormData(); form.append('requestId', 'r-1');
+  await assert.rejects(client.request('assets/create', { method: 'POST', body: form, idempotencyKey: 'r-1', structuredErrors: true }), error => error.code === 'RUN_RETRY_STARTING');
+  assert.equal(calls.length, 3);
 });

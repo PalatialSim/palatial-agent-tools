@@ -61,7 +61,7 @@ test('the parameter reference pins source applicability and effective defaults',
     image_path: ['none', '`image`, `cad`'], image_paths: ['none', '`image`'], views: ['none', '`image`'], reconstruct: ['ignored', '`image`'], mesh_path: ['none', '`cad`'], datasheet_path: ['none', '`cad`'],
     create_articulation: ['`false`', 'all'], enable_parts_segmentation: ['`true`', 'all'], run_simulation: ['`true`', 'all'],
     collision_quality: ['`auto` (currently medium)', 'all'], mesh_quality: ['`high`; `medium` when parts segmentation is off and articulation is not requested', '`text`, `image`'],
-    effort: ['`low` when parametric', '`text`, `image`'], product_research: ['`on`', '`text`, `image`'], apply_textures: ['`true` with a CAD reference image, `false` without one', '`cad`'],
+    effort: ['`low` when parametric', '`text`, `image`'], product_research: ['`on` for Mad Max and video builds; none (the direct build) for Parametric Low', '`text`, `image`'], apply_textures: ['`true` with a CAD reference image, `false` without one', '`cad`'],
     repair_mesh: ['`true`', 'all'],
     newton_solver: ['`mujoco`', 'all'],
     regenerate_parts: ['`false`', '`cad`'], keep_existing_textures: ['`false`', '`cad`'],
@@ -94,7 +94,7 @@ test('every guide topic resolves, and the overview drops its frontmatter', async
   const overview = await readGuide();
   assert.equal(overview.topic, 'overview');
   assert.ok(!overview.text.startsWith('---'), 'Frontmatter is client metadata, not guidance.');
-  assert.match(overview.text, /sole MCP tool `palatial_agent`/);
+  assert.match(overview.text, /MCP tool `palatial_agent` for asset intent/);
 });
 
 test('an unknown topic names the topics that exist', async () => {
