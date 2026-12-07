@@ -43,7 +43,7 @@ export const mcpAgentTurnSchema = z.object({
   request_id: agentRequestIdentity.describe('Stable identity you choose and keep before submitting, such as a UUID. The same ID and identical inputs return the same turn; after an unknown outcome call again with it. Omit only for new work: an ID is then generated and returned.').optional(),
   message: z.string().trim().min(1).max(16000).optional(),
   asset_id: assetIdSchema.optional(), conversation_id: agentIdentity.optional(),
-  files: z.array(z.string().min(1).max(4096)).max(50).describe(`Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit, and at most ${agentVideoMaxSeconds} seconds (${agentVideoMaxSeconds / 60} minutes) long. Other files: at most 1 GiB total. Dev raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.`).optional(),
+  files: z.array(z.string().min(1).max(4096)).max(50).describe(`Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit, and at most ${agentVideoMaxSeconds} seconds (${agentVideoMaxSeconds / 60} minutes) long. Other files: at most 1 GiB total. Single raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.`).optional(),
   attachments: z.array(z.object({
     id: z.string().optional(), kind: z.string().optional(), name: z.string().optional(), role: z.string().optional(),
     mime_type: z.string().optional(), part_name: z.string().optional(), reference_mesh_artifact_id: z.string().optional(),
