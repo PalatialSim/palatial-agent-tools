@@ -386,6 +386,12 @@ test('combined inline bytes stay bounded and remaining small files use signed up
   assert.equal(uploaded, 20 * 1024 ** 2);
 });
 
+test('a stable release does not accept the Dev-only mock_mad_max scene option', async () => {
+  const { version: packageVersion } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const accepted = createSceneSchema.safeParse({ ...input, options: { object_build_mode: 'mock_mad_max' } }).success;
+  assert.ok(packageVersion.includes('-') || !accepted, `${packageVersion} is a stable release, but options.object_build_mode 'mock_mad_max' is still accepted; remove it from sceneOptionsSchema before releasing`);
+});
+
 test('scene sources accept extended images, videos, photometric data, point clouds and splats while rejecting unsupported files', async t => {
   const expectedLocal = [
     ['photo.heic', 'image/heic'],
