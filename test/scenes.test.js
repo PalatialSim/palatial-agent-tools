@@ -385,3 +385,77 @@ test('combined inline bytes stay bounded and remaining small files use signed up
   await client.createScene({ ...input, source_paths: filenames });
   assert.equal(uploaded, 20 * 1024 ** 2);
 });
+
+test('scene sources accept extended images, videos, photometric data, point clouds and splats while rejecting unsupported files', async t => {
+  const expectedLocal = [
+    ['photo.heic', 'image/heic'],
+    ['photo.heif', 'image/heif'],
+    ['scan.tif', 'image/tiff'],
+    ['scan.tiff', 'image/tiff'],
+    ['raw.dng', 'image/x-adobe-dng'],
+    ['clip.mkv', 'video/x-matroska'],
+    ['capture.insv', 'video/x-insv'],
+    ['lux.csv', 'text/csv'],
+    ['photometry.json', 'application/json'],
+    ['readings.tsv', 'text/tab-separated-values'],
+    ['mesh.ply', 'application/x-ply'],
+    ['scene.splat', 'application/x-splat'],
+    ['scene.spz', 'application/x-spz'],
+    ['scene.ksplat', 'application/x-ksplat'],
+    ['points.npy', 'application/x-npy'],
+    ['cloud.pcd', 'application/x-pcd'],
+    ['lidar.las', 'application/vnd.las'],
+    ['lidar.laz', 'application/x-laszip'],
+    ['scan.e57', 'application/x-e57'],
+    ['cloud.xyz', 'application/x-xyz'],
+    ['cloud.pts', 'application/x-pts']
+  ];
+  const directory = await temporary(t);
+  for (const [name] of expectedLocal) await writeFile(path.join(directory, name), `data:${name}`);
+  const seen = [];
+  const client = api(async (_url, options) => {
+    seen.push(JSON.parse(options.body));
+    return response({ scene_id: sceneId, status: 'running' });
+  });
+  await client.createScene({ ...input, source_paths: expectedLocal.map(([name]) => path.join(directory, name)) });
+  assert.deepEqual(
+    seen[0].sources.map(({ filename, media_type }) => [filename, media_type]),
+    expectedLocal
+  );
+  const upperDir = await temporary(t);
+  const upperCsv = path.join(upperDir, 'UPPER.CSV');
+  await writeFile(upperCsv, 'x,y,lux\n0,0,500\n');
+  await client.createScene({ ...input, source_paths: [upperCsv] });
+  assert.equal(seen[1].sources[0].media_type, 'text/csv');
+
+  const urlTypes = [...new Set(expectedLocal.map(([, mediaType]) => mediaType)), 'application/octet-stream'];
+  for (const media_type of urlTypes) {
+    assert.equal(
+      createSceneSchema.safeParse({
+        ...input,
+        sources: [{ filename: 'source.dat', media_type, url: 'https://example.com/source.dat' }]
+      }).success,
+      true,
+      `Expected HTTPS URL media_type ${media_type} to be accepted`
+    );
+  }
+
+  let rejectedRequests = 0;
+  const rejectClient = api(async () => { rejectedRequests++; return response({ scene_id: sceneId }); });
+  for (const bad of ['notes.txt', 'blob.bin', 'run.exe']) {
+    const file = path.join(directory, bad);
+    await writeFile(file, 'unsupported');
+    await assert.rejects(rejectClient.createScene({ ...input, source_paths: [file] }), /Scene sources support/);
+  }
+  assert.equal(rejectedRequests, 0);
+  for (const media_type of ['text/plain', 'application/x-executable', 'image/gif']) {
+    assert.equal(
+      createSceneSchema.safeParse({
+        ...input,
+        sources: [{ filename: 'bad.txt', media_type, url: 'https://example.com/bad.txt' }]
+      }).success,
+      false,
+      `Expected HTTPS URL media_type ${media_type} to be rejected`
+    );
+  }
+});

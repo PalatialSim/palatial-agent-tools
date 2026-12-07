@@ -1,7 +1,8 @@
 # Scene generation
 
 Scene generation reconstructs a complete scene from photos, videos, floor
-plans and instructions. The public API, MCP, CLI and Dashboard use the same
+plans, measurement/photometric data, 3D scans/point clouds/splats and
+instructions. The public API, MCP, CLI and Dashboard use the same
 scene service, object orders, billing, question and cancellation contracts.
 Scene generation is currently enabled on Dev; configure `PALATIAL_API_URL` to
 the authorized Dev external API origin before starting the MCP server.
@@ -22,7 +23,7 @@ Downloads default to the accepted simulator export. Set `checkpoint: true` in th
    UUID `request_id`, authorized `workspace`, instructions and
    `confirm_spend: true` after obtaining authorization for director and object
    charges. Use `source_paths` for named local files or `sources` containing
-   `{filename, media_type, url}` for photos, videos or floor plans on public HTTPS hostnames. No credentials, fragments, IP addresses, or loopback, link-local, or metadata hosts.
+   `{filename, media_type, url}` for photos, videos, floor plans, measurement/photometric files, or 3D scans/point clouds/splats on public HTTPS hostnames. No credentials, fragments, IP addresses, or loopback, link-local, or metadata hosts.
    Set `auto_continue: true` to continue checkpoints and continuation questions
    automatically using the original instructions. The default is false.
 2. **Read** returns status, progress, object inventory, cumulative cost, the
@@ -186,7 +187,13 @@ and Parametric object builds and is not a mock-mode request.
 
 ## Inputs and delivery
 
-Local sources support PNG, JPEG, WebP, PDF, MP4, MOV and WebM. Select at most
+Local sources support:
+- **Images:** PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG
+- **Videos:** MP4, MOV, MKV, WebM, INSV
+- **Documents & measurement/photometric data:** PDF, JSON, CSV, TSV
+- **3D scans, point clouds & splats:** PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ, E57, XYZ, PTS
+
+HTTPS URL `sources` accept the corresponding media types as well as `application/octet-stream`. Select at most
 32 combined local and URL sources, each at most 1 GB (1,000,000,000 bytes).
 Description and message text accept up to 4000 characters. Filenames
 must be distinct, 1–128 ASCII characters, start with a letter or digit, and
@@ -212,4 +219,4 @@ The public API uses `POST workspaces/:workspaceId/scene-generations/start`,
 API JSON spells the MCP option `auto_continue` as `autoContinue`. The older
 `answer`, `recover`, `continue`, `objects/:objectId/regenerate` and
 `retry-start` routes are deprecated aliases of `messages`. All endpoints share
-the Dashboard's Nest services and use `x-api-key` authentication.
+Palatial's Dashboard services and use `x-api-key` authentication.
