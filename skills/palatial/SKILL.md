@@ -5,7 +5,7 @@ description: Execute Palatial asset intent through its native unattended MCP too
 
 # Palatial asset generation
 
-Use the MCP tool `palatial_agent` for asset intent. Package 0.1.17 previews the native unified API on `https://dashboard.dev.palatial.cloud/api/v1/external/` with a Dev workspace key until owning Backend promotion. Never silently fall back to Production or legacy generation routes.
+Use the MCP tool `palatial_agent` for asset intent. This package previews the native unified API on `https://dashboard.dev.palatial.cloud/api/v1/external/` with a Dev workspace key until owning Backend promotion. Never silently fall back to Production or legacy generation routes.
 
 Submit a nonblank `message` and optional `request_id`, with optional `asset_id`, `conversation_id` `attachments` and explicit local `files` paths. The native Agent understands intent and existing project data, checks scope and chooses supported routes, preferences, references and justified dimension estimates. Local files are transport: the same tool reserves an unpaid native project if needed, uploads only these files, saves their exact identities before submission and sends one intent. Uploads do not start generation. Public API execution is always unattended. Do not send execution mode, token limits, answers, selections or confirmations, and do not construct a client-side planner or click loop.
 

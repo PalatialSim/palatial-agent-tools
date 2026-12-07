@@ -43,7 +43,7 @@ export const mcpAgentTurnSchema = z.object({
   request_id: agentRequestIdentity.describe('Stable identity you choose and keep before submitting, such as a UUID. The same ID and identical inputs return the same turn; after an unknown outcome call again with it. Omit only for new work: an ID is then generated and returned.').optional(),
   message: z.string().trim().min(1).max(16000).optional(),
   asset_id: assetIdSchema.optional(), conversation_id: agentIdentity.optional(),
-  files: z.array(z.string().min(1).max(4096)).max(50).describe(`Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit, and at most ${agentVideoMaxSeconds} seconds (${agentVideoMaxSeconds / 60} minutes) long. Other files: at most 1 GiB total. Dev raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.`).optional(),
+  files: z.array(z.string().min(1).max(4096)).max(50).describe(`Explicit local files. MP4/MOV videos: at most 300 MiB (314572800 bytes), the current Mad Max processing limit, and at most ${agentVideoMaxSeconds} seconds (${agentVideoMaxSeconds / 60} minutes) long. Other files: at most 1 GiB total. Single raw HTTP bodies: at most 100 MiB including metadata/framing; larger files use this tool’s internal resumable transport.`).optional(),
   attachments: z.array(z.object({
     id: z.string().optional(), kind: z.string().optional(), name: z.string().optional(), role: z.string().optional(),
     mime_type: z.string().optional(), part_name: z.string().optional(), reference_mesh_artifact_id: z.string().optional(),
@@ -57,7 +57,7 @@ export const mcpAgentTurnSchema = z.object({
     ctx.addIssue({ code: 'custom', message: 'Submit with message and optional request_id, or poll with turn_id alone.' });
   }
 });
-// The retired 0.1.22 destination selector is dropped: the server Agent infers edit or Variant from the message.
+// Any retired destination selector is dropped: the server Agent infers edit or Variant from the message.
 function withoutRetiredIntent(input) {
   if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'intent')) return input;
   const { intent: _retired, ...rest } = input;
@@ -113,7 +113,7 @@ const flatCreateSchema = z.object({
   }).strict()).min(1).max(60).describe('files source only: every input in one list. The 3D-file purposes decide the build route, with the same rules as the Palatial Dashboard.').optional(),
   name: assetName.describe('Asset name, 4-50 characters. Required for explicit/legacy creation; mode=auto can supply it.').optional(),
   description: z.string().trim().min(1).describe('What to build. The server owns the description length limit. Required for explicit/legacy creation or automatic text-only input; optional with automatic media.').optional(),
-  workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character MongoDB ObjectId.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
+  workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character hex workspace ID.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
   engine: z.array(engine).min(1).max(3).default(['isaac_sim']).describe('All sources: simulator profiles; isaac_sim, mujoco, or newton; defaults to isaac_sim.').optional(),
   image_path: z.string().describe('Image: one PNG/JPEG/WebP input; CAD: optional PNG/JPEG/WebP reference for texture generation; use instead of views.').optional(),
   image_paths: z.array(z.string()).min(1).max(50).describe('Image: 1-50 photos for Parametric Low or a video build; Mad Max counts all inputs, including its generated specification, against the server-owned build budget. Uploaded as repeated file fields.').optional(),
