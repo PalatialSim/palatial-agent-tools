@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer as httpServer } from 'node:http';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -16,7 +16,7 @@ const sceneId = 'abcdef0123456789abcdef01';
 const requestId = '43292215-7330-489c-83b5-324c3b337e9a';
 const zip = Buffer.from('504b030400000000', 'hex');
 const version = `sha256:${createHash('sha256').update(zip).digest('hex')}`;
-const input = { workspace, request_id: requestId, description: 'Reconstruct this workshop.', confirm_spend: true, options: { object_build_mode: 'mock_mad_max' } };
+const input = { workspace, request_id: requestId, description: 'Reconstruct this workshop.', confirm_spend: true };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const source = { key: 'owned/source', filename: 'room.png', mediaType: 'image/png', sha256: hash(Buffer.from('photo')), bytes: 5 };
 const response = value => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -114,8 +114,8 @@ test('versioned scene download caches verified receipts and preserves existing o
   assert.equal(await readFile(first.file, 'utf8'), 'modified');
 });
 
-test('invalid and oversized scene downloads clean reserved output without following redirects', async t => {
-  for (const [payload, options] of [['not a zip', {}], [Buffer.from('504b030400', 'hex'), { maxDownloadBytes: 4 }]]) {
+test('invalid scene downloads clean reserved output without following redirects', async t => {
+  for (const [payload, options] of [['not a zip', {}]]) {
     const directory = await temporary(t);
     const payloadVersion = `sha256:${hash(Buffer.from(payload))}`;
     const client = api(async () => new Response(payload, { headers: { etag: `"${payloadVersion}"`, 'content-length': String(payload.length) } }), options);
@@ -126,6 +126,54 @@ test('invalid and oversized scene downloads clean reserved output without follow
   const client = api(async () => { calls++; return new Response(null, { status: 302, headers: { location: 'https://untrusted.example/?secret=value' } }); });
   await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: directory }), /did not return an archive/);
   assert.equal(calls, 1);
+});
+
+test('scene download is independent of asset limits and verifies the declared stream length', async t => {
+  const directory = await temporary(t);
+  const client = api(async (url, options) => {
+    if (String(url).includes('/download')) {
+      assert.ok(options.signal instanceof AbortSignal);
+      return new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } });
+    }
+    assert.ok(options.signal);
+    return response({ download: { version } });
+  }, { maxDownloadBytes: 4 });
+  const args = { scene_id: sceneId, version, output_dir: directory };
+  assert.equal((await client.downloadScene(args)).cached, false);
+  assert.equal((await client.downloadScene(args)).cached, true);
+  const largeDir = await temporary(t);
+  const declaredLarge = api(async () => new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(3 * 1024 ** 3) } }));
+  await assert.rejects(declaredLarge.downloadScene({ ...args, output_dir: largeDir }), /byte count/);
+  assert.deepEqual(await readdir(largeDir), []);
+  const excessiveDir = await temporary(t);
+  const excessive = api(async () => new Response(zip, { headers: { etag: `"${version}"`, 'content-length': '4' } }));
+  await assert.rejects(excessive.downloadScene({ ...args, output_dir: excessiveDir }), /exceeds Content-Length/);
+  assert.deepEqual(await readdir(excessiveDir), []);
+});
+
+test('checkpoint download uses only the current scene report version and fixed same-origin route', async t => {
+  const directory = await temporary(t), seen = [];
+  const client = api(async url => {
+    seen.push(new URL(url));
+    if (url.pathname.endsWith('/checkpoint-download')) return new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } });
+    return response({ checkpoint_download: { version, size: zip.length, url: 'https://untrusted.example/steal', simulator_readiness: 'unverified' } });
+  });
+  const args = { scene_id: sceneId, output_dir: directory, checkpoint: true };
+  const result = await client.downloadScene(args);
+  assert.equal(result.version, version); assert.equal(result.package_kind, 'checkpoint');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].origin, 'https://dev.example');
+  assert.equal(seen[1].pathname, `/api/v1/external/scene-generations/${sceneId}/checkpoint-download`);
+  assert.equal(seen[1].searchParams.get('version'), version);
+  assert.equal((await client.downloadScene(args)).cached, true);
+  assert.equal(seen.length, 3); // cache reuse still verifies the workspace-scoped current report
+  const stale = await temporary(t);
+  await assert.rejects(client.downloadScene({ ...args, output_dir: stale, version: `sha256:${'a'.repeat(64)}` }), /version changed/);
+  assert.deepEqual(await readdir(stale), []);
+  const other = await temporary(t);
+  const forbidden = api(async () => new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } }));
+  await assert.rejects(forbidden.downloadScene({ ...args, output_dir: other }));
+  assert.deepEqual(await readdir(other), []);
 });
 
 test('scene inputs follow shared Backend instruction, selection and upload bounds', async t => {
@@ -164,6 +212,47 @@ test('scene download rejects ETag, Content-Length and package digest mismatches 
   }
 });
 
+test('scene download aborts and cancels the response on invalid headers or stream failure', async t => {
+  const valid = { 'content-type': 'application/zip', etag: `"${version}"`, 'content-length': String(zip.length) };
+  for (const headers of [
+    { ...valid, 'content-type': 'application/json' },
+    { ...valid, etag: '"wrong"' },
+    { ...valid, 'content-length': 'invalid' },
+    { ...valid, 'content-length': '1' }, // stream exceeds its declared size while writing
+  ]) {
+    const directory = await temporary(t);
+    let signal, cancelled = false;
+    const client = api(async (_url, options) => {
+      signal = options.signal;
+      return new Response(new ReadableStream({ start(controller) { controller.enqueue(zip); }, cancel() { cancelled = true; } }), { headers });
+    });
+    await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: directory }));
+    assert.equal(signal.aborted, true);
+    assert.equal(cancelled, true);
+    assert.deepEqual(await readdir(directory), []);
+  }
+});
+
+test('scene download cancels the response and deletes its partial file on write failure', async t => {
+  const directory = await temporary(t), probePath = path.join(directory, 'probe');
+  const probe = await open(probePath, 'w');
+  const prototype = Object.getPrototypeOf(probe), write = prototype.writeFile;
+  await probe.close(); await rm(probePath);
+  let signal, cancelled = false;
+  const client = api(async (_url, options) => {
+    signal = options.signal;
+    return new Response(new ReadableStream({ start(controller) { controller.enqueue(zip); }, cancel() { cancelled = true; } }),
+      { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } });
+  });
+  try {
+    prototype.writeFile = async () => { throw new Error('disk full'); };
+    await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: directory }), /disk full/);
+  } finally { prototype.writeFile = write; }
+  assert.equal(signal.aborted, true);
+  assert.equal(cancelled, true);
+  assert.deepEqual(await readdir(directory), []);
+});
+
 test('cached archive cannot claim another version even when its receipt matches the modified file', async t => {
   const directory = await temporary(t);
   const client = api(async () => new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } }));
@@ -180,9 +269,37 @@ test('cached archive cannot claim another version even when its receipt matches 
 test('deprecated recovery client methods remain callable without advertising recovery tools', async () => {
   const calls = [];
   const client = api(async (url, options) => { calls.push({ path: url.pathname, body: JSON.parse(options.body) }); return response({ scene_id: sceneId, status: 'running' }); });
-  await client.recoverScene({ scene_id: sceneId, expected_head: version });
+  await client.recoverScene({ scene_id: sceneId, expected_head: version, confirm_spend: true });
   await client.retrySceneStart({ scene_id: sceneId, confirm_spend: true });
   assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.confirm_spend, true);
+});
+
+test('messageScene posts one message with its request identity to the messages route', async () => {
+  const calls = [];
+  const client = api(async (url, options) => { calls.push({ path: url.pathname, method: options.method, body: JSON.parse(options.body) }); return response({ scene_id: sceneId, message: { action: 'continued' } }); });
+  await client.messageScene(sceneId, { text: ' Make the shelves oak. ', requestId, confirmSpend: true, expectedHead: version, regenerateObjects: ['chair-2'] });
+  await client.messageScene(sceneId, { text: 'Add a rug.' });
+  assert.deepEqual(calls[0], { path: `/api/v1/external/scene-generations/${sceneId}/messages`, method: 'POST',
+    body: { request_id: requestId, text: 'Make the shelves oak.', confirm_spend: true, expected_head: version, regenerate_objects: ['chair-2'] } });
+  assert.deepEqual(Object.keys(calls[1].body), ['request_id', 'text']);
+  assert.match(calls[1].body.request_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  await assert.rejects(client.messageScene(sceneId, { regenerateObjects: ['chair-2'] }), /confirmSpend/);
+  assert.equal(calls.length, 2);
+});
+
+test('messageScene tells a refused message, which starts nothing and never resumes, from an unknown outcome', async () => {
+  const refusal = api(async () => Response.json({ statusCode: 403, code: 'insufficient_tokens', reason: 'scene_message_insufficient_tokens', message: 'There are not enough tokens for this message. Nothing was recorded or started: add tokens, then send the message again.' }, { status: 403 }));
+  await assert.rejects(refusal.messageScene(sceneId, { text: 'Add a rug.', requestId, confirmSpend: true }), error => {
+    assert.equal(error.request_id, requestId);
+    assert.equal(error.reason, 'scene_message_insufficient_tokens');
+    assert.match(error.billing_guidance.message, /Nothing was sent to the scene/);
+    assert.doesNotMatch(error.message, /resumes automatically/);
+    assert.match(error.message, /nothing was recorded/);
+    return true;
+  });
+  const unconfirmed = api(async () => Response.json({ statusCode: 503, code: 'scene_message_unconfirmed', message: 'The message outcome could not be confirmed.' }, { status: 503 }));
+  await assert.rejects(unconfirmed.messageScene(sceneId, { text: 'Add a rug.', requestId }), /outcome is unknown; send the same request_id and body again/);
 });
 
 test('one-shot URL start forwards autoContinue and never calls legacy endpoints', async () => {
@@ -267,4 +384,77 @@ test('combined inline bytes stay bounded and remaining small files use signed up
   });
   await client.createScene({ ...input, source_paths: filenames });
   assert.equal(uploaded, 20 * 1024 ** 2);
+});
+
+test('scene sources accept supported images, videos, point clouds and splats while rejecting unsupported files and options', async t => {
+  assert.equal(
+    createSceneSchema.safeParse({ ...input, options: { object_build_mode: 'mock_mad_max' } }).success,
+    false
+  );
+  const expectedLocal = [
+    ['photo.heic', 'image/heic'],
+    ['photo.heif', 'image/heif'],
+    ['scan.tif', 'image/tiff'],
+    ['scan.tiff', 'image/tiff'],
+    ['raw.dng', 'image/x-adobe-dng'],
+    ['clip.mkv', 'video/x-matroska'],
+    ['capture.insv', 'video/x-insv'],
+    ['mesh.ply', 'application/x-ply'],
+    ['scene.splat', 'application/x-splat'],
+    ['scene.spz', 'application/x-spz'],
+    ['scene.ksplat', 'application/x-ksplat'],
+    ['points.npy', 'application/x-npy'],
+    ['cloud.pcd', 'application/x-pcd'],
+    ['lidar.las', 'application/vnd.las'],
+    ['lidar.laz', 'application/x-laszip'],
+    ['scan.e57', 'application/x-e57']
+  ];
+  const directory = await temporary(t);
+  for (const [name] of expectedLocal) await writeFile(path.join(directory, name), `data:${name}`);
+  const seen = [];
+  const client = api(async (_url, options) => {
+    seen.push(JSON.parse(options.body));
+    return response({ scene_id: sceneId, status: 'running' });
+  });
+  await client.createScene({ ...input, source_paths: expectedLocal.map(([name]) => path.join(directory, name)) });
+  assert.deepEqual(
+    seen[0].sources.map(({ filename, media_type }) => [filename, media_type]),
+    expectedLocal
+  );
+  const upperDir = await temporary(t);
+  const upperPly = path.join(upperDir, 'UPPER.PLY');
+  await writeFile(upperPly, 'ply\nformat ascii 1.0\nend_header\n');
+  await client.createScene({ ...input, source_paths: [upperPly] });
+  assert.equal(seen[1].sources[0].media_type, 'application/x-ply');
+
+  const urlTypes = [...new Set(expectedLocal.map(([, mediaType]) => mediaType)), 'application/octet-stream'];
+  for (const media_type of urlTypes) {
+    assert.equal(
+      createSceneSchema.safeParse({
+        ...input,
+        sources: [{ filename: 'source.dat', media_type, url: 'https://example.com/source.dat' }]
+      }).success,
+      true,
+      `Expected HTTPS URL media_type ${media_type} to be accepted`
+    );
+  }
+
+  let rejectedRequests = 0;
+  const rejectClient = api(async () => { rejectedRequests++; return response({ scene_id: sceneId }); });
+  for (const bad of ['notes.txt', 'blob.bin', 'run.exe', 'lux.csv', 'photometry.json', 'readings.tsv', 'cloud.xyz', 'cloud.pts']) {
+    const file = path.join(directory, bad);
+    await writeFile(file, 'unsupported');
+    await assert.rejects(rejectClient.createScene({ ...input, source_paths: [file] }), /Scene sources support/);
+  }
+  assert.equal(rejectedRequests, 0);
+  for (const media_type of ['text/plain', 'application/x-executable', 'image/gif', 'text/csv', 'application/json', 'text/tab-separated-values', 'application/x-xyz', 'application/x-pts']) {
+    assert.equal(
+      createSceneSchema.safeParse({
+        ...input,
+        sources: [{ filename: 'bad.txt', media_type, url: 'https://example.com/bad.txt' }]
+      }).success,
+      false,
+      `Expected HTTPS URL media_type ${media_type} to be rejected`
+    );
+  }
 });

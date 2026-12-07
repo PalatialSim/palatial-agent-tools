@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.17** exposes exactly one MCP tool: `palatial_agent`. It is a **Dev preview**: configure `PALATIAL_API_URL=https://dashboard.dev.palatial.cloud/api/v1/external/` and a Dev workspace API key until the owning Backend is promoted.
+Package **0.1.19** exposes the MCP tool `palatial_agent` for asset intent, plus three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -23,31 +23,88 @@ Poll with the same tool:
 ```
 
 - Submit and poll are exclusive branches. A poll carries only `turn_id`; it never creates a request.
-- Optional `files` contains explicit local image, CAD/3D or MP4/MOV paths. The same tool reserves an unpaid project when needed, uploads those files through native verified storage, and submits the intent. It saves the exact uploaded attachment identities before admission so replays with the same request ID do not reupload or change the request. File uploads themselves do not spend generation tokens.
-- Optional `asset_id` and `conversation_id` continue the same project. Keep returned identities.
-- `request_id` is optional. Without it, every call creates a new request. Supply a stable explicit ID and identical inputs for idempotent replay, including avoiding duplicate charges. Local-file submissions generate one ID per call when omitted and share it across project reservation, upload preparation and final submission; another call without an ID is new work. Preserve the original explicit or saved ID after uncertainty; never create another request to check progress. This client never retries mutations automatically.
+- Optional `files` contains local images, CAD/3D files, MP4/MOV videos, PDF or text documents. Supply them with your message in one call. The client streams the files and retains only paths, digests, sizes and a small request receipt for safe replay.
+- To change an existing asset, pass its `asset_id` with your message (for example "raise the texture quality" or "create a variant of it"). The Agent decides from the message and the project whether to update that asset in place or create a new Variant. Optional `conversation_id` continues the same conversation. Keep returned identities.
+- `request_id` is optional. Without it, every call creates a new request. Supply a stable explicit ID and identical inputs for idempotent replay, including avoiding duplicate charges. Local-file submissions generate one ID per call when omitted and share it across project reservation, upload preparation and final submission; another call without an ID is new work. Preserve the original explicit or saved ID after uncertainty; never create another request to check progress. After an uncertain file submission, this client checks the same request identity with a small receipt before sending any file bytes again.
 - Product Research makes a best attempt: the native Agent resolves product identity, candidates, dimensions and references using sources, research and defaults, recording uncertainty in `assumptions` as `{ decision, evidence }`. Uncertainty alone is not a blocker. An essential missing source that research/defaults cannot replace, an unsupported task or permission refusal is a structured blocker. Typed refusals include `AGENT_OUT_OF_SCOPE` and `AGENT_SOURCE_MISSING`; required source bytes can return `AGENT_SOURCE_BYTES_REQUIRED` or `AGENT_SOURCE_UPLOAD_REQUIRED`. Permission failures retain native codes or `AGENT_PERMISSION_DENIED`. The client preserves these facts without a second planner or bypass.
 - Native permissions, prerequisites, billing, cancellation and replay checks remain shared. `insufficient_tokens` or `insufficient_credits` sets automation to `paused`; admission rechecks each minute and shared pipeline billing resumes the same asset after sufficient top-up; there is no separate public token-ceiling policy.
 - Read `automation.state` (`active`, `completed`, `blocked`, `paused`, `superseded`) for unattended progress, and keep polling the same id while active even when the underlying planner `status` is completed. A handled request or admitted action is not finished generation. Check the returned project/media/validation facts before claiming delivery or simulation success. A cancellation acknowledgment alone is not a completed stop.
 - Requested downloads are authoritative structured results. Use exact host-issued URLs promptly; do not reconstruct credentials from model text. A representation may be pending, unsupported or genuinely missing independently of asset completion.
 
-Images and supported CAD/3D files can use `attachments` with `inline_data: { mime_type, data }` or owned stored metadata. Inline limits are 2 MiB each, eight inline files and 12 MiB total; at most 50 references accompany one message. Raw URLs are rejected. MP4/MOV uses the integrated `files` transport and its existing 300 MiB limit. Other local files use the client's 256 MiB limit; inline limits above remain separate. Format/route capabilities remain server-owned.
+A request accepts at most 50 attachments and up to 1 GiB of files total. MP4/MOV videos must be at most 300 MiB (314572800 bytes), the current Mad Max processing limit; larger videos are rejected before transfer. Videos must also be at most 60 seconds long; the server measures each clip and refuses a longer or unreadable one with `VIDEO_TOO_LONG` or `VIDEO_UNREADABLE`. Other supported file types retain the 1 GiB total file budget. At most 64 MiB uses one multipart HTTP POST. The API gateway accepts at most 100 MiB (104857600 bytes) for the complete HTTP request body, including metadata and multipart framing; it does not support a 1 GiB single POST. Larger inputs use an internal resumable transport; callers still make one method or MCP call. Active transfer has a 60-second idle timeout, followed by a 120-second response timeout. A slow but progressing transfer has no fixed 30-second total deadline. Raw URLs are rejected; format and route capabilities remain server-owned.
 
-The JavaScript methods `startAgentTurn(input)` and `getAgentTurn(id)` use camelCase JSON (`requestId` is optional; omission is forwarded to the server for requests without local files) over `POST agent` and `GET agent/:id`; method names do not introduce an alternate HTTP path. The old `agent/turns` path has no alias. Compatibility JavaScript and CLI operations remain available, but are not registered or advertised as MCP tools. The MCP server performs no startup docs/network calls or health/guide tool discovery.
+Use `files` for all new file bytes in this call; existing owned attachment metadata may accompany it. JSON-only requests can still use small inline images within the existing 2 MiB per image, eight-image and 12 MiB total limits.
+
+JavaScript callers can use `startAgentWithFiles({ requestId, message, files })` for the same file handling as MCP. For example:
+
+```js
+const receipt = await client.startAgentWithFiles({
+  requestId: "storage-bin-1",
+  message: "Create the storage bin in this photo.",
+  files: ["./storage-bin.jpg"]
+});
+```
+
+Use the same explicit request ID and unchanged files after a lost response. The client verifies local digests and sends only a small receipt first. It repeats a full multipart transfer at most once, only after the server confirms missing bytes. Old inline receipts retain their original replay format. Large direct uploads save each acknowledged part locally. Retrying with the same request ID and unchanged file resumes at the first unconfirmed part or repeats the same completion request if its reply was lost. The receipt contains part identifiers and a completion credential, so keep it private.
+
+### Unknown outcomes and automatic recovery
+
+Choose a `request_id` before submitting and keep it. Every receipt and every error from a submit returns `request_id`; when you omit it, the client generates one before the first send and returns that.
+
+- A receipt means the turn was admitted under that ID. Poll its `id` with `turn_id` (or `getAgentTurn`) for the work's status.
+- `AGENT_TURN_OUTCOME_UNKNOWN` means the turn may exist: the response was lost, timed out, malformed, or answered 5xx, or a refusal followed such a send. It carries `request_id`, `turn_sends` and, when known, `last_http_status` and `last_code`. Call again with the same `request_id`, API key and identical inputs once the service responds; the server answers an identical replay with the original turn. Never retry without the ID. A turn confirmed failed stays failed; replacing it is a new request with a new ID.
+- A refusal (4xx) keeps its status and code and adds `request_id`. With your own ID it also carries `earlier_outcome: "unresolved"`: it applies to that attempt and says nothing about an earlier call with the same ID. `REQUEST_ID_CONFLICT` means the ID is bound to different inputs; resend the original inputs to recover it.
+- Automatic recovery inside one call is off unless the host's tool-call limit is configured: `PALATIAL_HOST_TIMEOUT_MS` for the MCP server, or the `hostTimeoutMs` client option (an outer deadline for library callers). It then applies only to Agent turn POSTs with a caller-supplied ID: an identical JSON send is replayed after a connection failure, timeout, 502, 503 or 504 (honoring `Retry-After` on `503 RUN_RETRY_STARTING`), and a lost multipart response is checked through the saved digest manifest. All turn POSTs of one call, including manifests and the one allowed file resend, share a ceiling of four sends and a 120 s turn-phase budget that ends 10 s before the host limit. File hashing, reservation and part transfer keep their own progress timers and do not use the turn budget. Without a configured limit each turn is sent once. Other routes (automatic create, Variant batches, scenes, source reservation) are never replayed automatically.
+
+The JavaScript methods `startAgentTurn(input)` and `getAgentTurn(id)` use camelCase JSON (`requestId` is optional; when omitted the client generates one per call and returns it as `request_id`) over `POST agent` (new asset), `POST assets/:assetId/agent` (existing asset, sent automatically when `assetId` is set) and `GET agent/:id`; method names do not introduce an alternate HTTP path. The old `agent/turns` path has no alias.
+
+## Archive, unarchive and retry export
+
+Three MCP tools call their public routes directly, without the Agent. Each takes only `asset_id` and completes in the request:
+
+| MCP tool | JavaScript | Route | Success |
+|---|---|---|---|
+| `palatial_archive_asset` | `archiveAsset(assetId)` | `DELETE assets/{id}/archive` | `{ success: true, status: "ARCHIVED" }` |
+| `palatial_unarchive_asset` | `unarchiveAsset(assetId)` | `POST assets/{id}/unarchive` | `{ success: true, status: "READY" }` |
+| `palatial_retry_export` | `retryExport(assetId)` | `POST assets/{id}/retry-export` | `{ success: true, export: { status: "READY" } }` |
+
+- Archive and unarchive need `asset:write` and a workspace plan that includes archiving. Otherwise they return 403 `PLAN_ARCHIVE_NOT_INCLUDED`, or `WORKSPACE_SUSPENDED` for a suspended workspace. The client returns the server `code`, `message` and `correlationId` unchanged.
+- Retry export needs `asset:export` and only applies when the asset's `export.status` is `PROCESSING_FAILED`. It does not regenerate the asset or charge tokens. Compatibility JavaScript and CLI operations remain available, but are not registered or advertised as MCP tools. The MCP server performs no startup docs/network calls or health/guide tool discovery.
+
+## Scene generation
+
+Five MCP tools, JavaScript methods and CLI commands cover scene generation (workspace-enabled beta). Paths are relative to the external API origin.
+
+| MCP tool | JavaScript | CLI | Route |
+|---|---|---|---|
+| `palatial_create_scene` | `createScene(input)` | `scene-create --request scene.json` | `POST workspaces/{workspaceId}/scene-generations/start` |
+| `palatial_get_scene` | `getScene(sceneId)` | `scene-get --scene-id ID` | `GET scene-generations/{id}` |
+| `palatial_message_scene` | `messageScene(sceneId, { text, requestId?, confirmSpend?, expectedHead?, regenerateObjects? })` | `scene-message --scene-id ID --text ...` | `POST scene-generations/{id}/messages` |
+| `palatial_stop_scene` | `cancelScene(sceneId)` | `scene-stop --scene-id ID` | `POST scene-generations/{id}/stop` |
+| `palatial_download_scene` | `downloadScene(input)` | `scene-download --scene-id ID --output-dir DIR [--checkpoint]` | `GET scene-generations/{id}/download` or `/checkpoint-download` |
+
+- Starting a scene is paid work; the request carries `confirm_spend: true` once the user has authorized it.
+- Scene sources support photos (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`, `TIFF`, `DNG`), videos (`MP4`, `MOV`, `MKV`, `WebM`, `INSV`), documents (`PDF`), and 3D scans, point clouds and splats (`PLY`, `SPLAT`, `SPZ`, `KSPLAT`, `NPY`, `PCD`, `LAS`, `LAZ`, `E57`) via local `source_paths` or public HTTPS `sources` URLs.
+- `next_message` in the scene read says what a message sent now would do, decided in this order: `retry_start`, `answer`, `resume`, `relay`, `continue`, else `none` (409 `scene_not_messageable` with `reason`). A message to a running scene is relayed to its director; a waiting question takes it as the answer; a parked checkpoint resumes. Continuing a settled scene (delivered, best checkpoint, stopped, held in review) is new paid work and needs `confirm_spend: true`, as do retrying a refused start and `regenerate_objects`; a change request on a delivered scene continues the whole scene. Without it the server returns 409 `confirm_spend_required` with `next_message` and does nothing.
+- Each message has a UUID `request_id` (generated when omitted, returned on the receipt and on errors). Replay the same ID and body after an uncertain outcome such as 503 `scene_message_unconfirmed`.
+- Scene downloads default to the accepted simulator export. Set `checkpoint: true` in the SDK or MCP input, or pass `--checkpoint` in the CLI, to download the current `checkpoint_download.version` for viewing and editing. A checkpoint does not establish simulator readiness. If a version is supplied it must match the current checkpoint; the client reads the workspace-authorized scene report and uses the fixed same-origin route.
+- `answerScene`, `recoverScene` and `retrySceneStart` are deprecated aliases of `messageScene` and keep working; `answerScene` and `recoverScene` need `confirm_spend: true` when they continue a scene that ended.
+
+See `skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes`) for the full workflow.
 
 ## Install and configure
 
 Requires Node.js 22 or newer and a Palatial workspace API key. Generation charges the shared workspace balance according to native postpaid stage billing. Your coding agent's model charges are separate.
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.18/palatial-agent-tools-0.1.18.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.19/palatial-agent-tools-0.1.19.tgz
 palatial-agent login
 palatial-agent setup --client codex
 ```
 
-`palatial-agent setup --client claude` configures Claude Code. Run `palatial-agent setup --help` for supported setup choices. Credentials stay in local configuration or environment; never put API keys into tool arguments or chat. Set the Dev API origin in the MCP process environment for this preview.
+`palatial-agent setup --client claude` configures Claude Code. Run `palatial-agent setup --help` for supported setup choices. Credentials stay in local configuration or environment; never put API keys into tool arguments or chat.
 
-Use `palatial-agent --help` for standalone CLI compatibility operations. Local CLI guidance is available through `palatial-agent guide`; these commands are separate from the one-tool MCP catalog.
+Use `palatial-agent --help` for standalone CLI compatibility operations. Local CLI guidance is available through `palatial-agent guide`; these commands are separate from the MCP tool catalog.
 
 ## Development
 
@@ -57,4 +114,4 @@ npm test
 npm run test:package
 ```
 
-The normal `v*` Git tag workflow verifies package/tag version equality, runs checks, packs the tarball and publishes it with a SHA-256 checksum. Package release does not promote Backend services to Stage or Production.
+The normal `v*` Git tag workflow verifies package/tag version equality, runs checks, packs the tarball and publishes it with a SHA-256 checksum.

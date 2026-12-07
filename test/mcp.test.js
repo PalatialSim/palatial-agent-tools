@@ -19,18 +19,51 @@ async function connect(t, clientFactory) {
   return client;
 }
 
-test('MCP advertises and registers exactly one native intent tool', async t => {
+const TOOL_NAMES = ['palatial_agent', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export',
+  'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene'];
+
+test('MCP advertises the native intent tool and the direct asset lifecycle tools', async t => {
   const client = await connect(t, async () => ({}));
   const tools = (await client.listTools()).tools;
-  assert.deepEqual(tools.map(tool => tool.name), ['palatial_agent']);
+  assert.deepEqual(tools.map(tool => tool.name), TOOL_NAMES);
   assert.ok(tools[0].inputSchema.properties.request_id);
   assert.equal(tools[0].inputSchema.required?.includes('request_id') ?? false, false);
   assert.equal(tools[0].annotations.idempotentHint, false);
   assert.ok(tools[0].inputSchema.properties.turn_id);
-  for (const field of ['execution', 'max_tokens', 'answer', 'selection', 'confirmation']) assert.equal(tools[0].inputSchema.properties[field], undefined);
+  for (const field of ['execution', 'max_tokens', 'answer', 'selection', 'confirmation', 'intent']) assert.equal(tools[0].inputSchema.properties[field], undefined);
   assert.equal((await client.callTool({ name: 'palatial_create_asset', arguments: {} })).isError, true);
   assert.equal((await client.callTool({ name: 'palatial_doctor', arguments: {} })).isError, true);
   assert.match(client.getInstructions(), /always executes unattended/);
+  const message = tools.find(tool => tool.name === 'palatial_message_scene');
+  assert.match(message.description, /relayed to its director/);
+  assert.match(message.description, /continue: the scene ended.*requires confirm_spend=true/);
+  assert.equal(message.annotations.idempotentHint, false);
+});
+
+test('scene tools reach the scene routes, and a paid continuation without confirm_spend is refused with next_message', async t => {
+  const sceneId = 'abcdef0123456789abcdef01';
+  const requestId = '6f1c1f9e-1d0b-4c39-9a0e-0d2b7b1b6c11';
+  const nextMessage = { action: 'continue', requires_confirm_spend: true, requires_text: false, expected_head: null };
+  const calls = [];
+  const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', fetchImpl: async (url, init) => {
+    calls.push({ path: new URL(url).pathname, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+    if (String(url).endsWith('/messages')) return Response.json({ statusCode: 409, code: 'confirm_spend_required', message: 'Continuing this scene starts new paid work.', next_message: nextMessage }, { status: 409 });
+    return Response.json({ scene_id: sceneId, next_message: nextMessage });
+  } });
+  const client = await connect(t, async () => native);
+  assert.deepEqual((await client.callTool({ name: 'palatial_get_scene', arguments: { scene_id: sceneId } })).structuredContent.next_message, nextMessage);
+  const refused = await client.callTool({ name: 'palatial_message_scene', arguments: { scene_id: sceneId, request_id: requestId, text: 'Make the shelves oak.' } });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.code, 'confirm_spend_required');
+  assert.deepEqual(refused.structuredContent.next_message, nextMessage);
+  assert.equal(refused.structuredContent.request_id, requestId);
+  await client.callTool({ name: 'palatial_stop_scene', arguments: { scene_id: sceneId } });
+  const route = `/api/v1/external/scene-generations/${sceneId}`;
+  assert.deepEqual(calls, [
+    { path: route, method: 'GET', body: undefined },
+    { path: `${route}/messages`, method: 'POST', body: { request_id: requestId, text: 'Make the shelves oak.' } },
+    { path: `${route}/stop`, method: 'POST', body: {} }
+  ]);
 });
 
 test('single MCP tool submits native intent then polls the same id without planning or mutation', async t => {
@@ -45,8 +78,8 @@ test('single MCP tool submits native intent then polls the same id without plann
   assert.equal(receipt.isError, undefined);
   const poll = await client.callTool({ name: 'palatial_agent', arguments: { turn_id: receipt.structuredContent.id } });
   assert.equal(poll.structuredContent.result.accepted, true);
-  assert.equal(calls[0].url, 'https://dashboard.dev.palatial.cloud/api/v1/external/agent');
-  assert.deepEqual(calls[0].body, { requestId: 'request-1', assetId: 'asset-1', conversationId: 'conversation-1', message: input.message, attachments: [{ id: 'cabinet.mp4', name: 'cabinet.mp4', kind: 'video', mimeType: 'video/mp4', bytesInAsset: true }] });
+  assert.equal(calls[0].url, 'https://dashboard.dev.palatial.cloud/api/v1/external/assets/asset-1/agent');
+  assert.deepEqual(calls[0].body, { requestId: 'request-1', conversationId: 'conversation-1', message: input.message, attachments: [{ id: 'cabinet.mp4', name: 'cabinet.mp4', kind: 'video', mimeType: 'video/mp4', bytesInAsset: true }] });
   assert.deepEqual(calls[1], { url: 'https://dashboard.dev.palatial.cloud/api/v1/external/agent/request-receipt', method: 'GET', body: undefined });
 });
 
@@ -70,60 +103,65 @@ test('MCP preserves structured owning-service blockers without retrying or fallb
   assert.equal(calls, 1);
 });
 
-test('packaged stdio discovery exposes only the unified tool without login or startup network', async t => {
+test('packaged stdio discovery exposes the tools without login or startup network', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'palatial-one-tool-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const client = new Client({ name: 'stdio-contract', version: '1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../bin/palatial-agent.js', import.meta.url)), 'mcp'], env: { PATH: process.env.PATH, XDG_CONFIG_HOME: dir, PALATIAL_API_KEY: '' }, stderr: 'pipe' }));
   t.after(() => client.close());
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['palatial_agent']);
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), TOOL_NAMES);
   const result = await client.callTool({ name: 'palatial_agent', arguments: { turn_id: 'receipt-1' } });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /not authenticated/);
 });
 
-test('sole MCP tool reserves and uploads local files before native intent, then replays exact stored metadata after response loss', async t => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'palatial-intent-files-'));
+test('MCP intent tool sends one multipart POST and repeats only the digest manifest after response loss', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'palatial-multipart-photo-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const filename = path.join(directory, 'cabinet.mp4');
-  await writeFile(filename, Buffer.from('0000ftyp0000video-evidence'));
+  const filename = path.join(directory, 'bin.png');
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+  await writeFile(filename, photo);
   const calls = [];
-  const assetId = '333333333333333333333333';
-  const attachment = { id: 'cabinet.mp4', name: 'cabinet.mp4', kind: 'video', mimeType: 'video/mp4', bytesInAsset: true };
-  let loseResponse = true;
   const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', receiptDir: path.join(directory, 'receipts'), fetchImpl: async (url, init) => {
-    const route = new URL(url).pathname;
-    calls.push({ route, method: init.method, headers: init.headers, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
-    if (route.endsWith('/agent/sources')) return Response.json({ assetId });
-    if (route.endsWith('/sources/init')) return Response.json({ key: `uploads/projects/${assetId}/uploads/cabinet.mp4`, uploadId: 'upload-1', completionToken: 'token-1' });
-    if (route.endsWith('/sources/sign-parts')) return Response.json({ signedUrls: [`https://${'a'.repeat(32)}.r2.cloudflarestorage.com/bucket/file?private=signature`] });
-    if (route === '/bucket/file') return new Response('', { headers: { etag: 'part-etag' } });
-    if (route.endsWith('/sources/complete')) return Response.json({ attachment });
-    if (route.endsWith('/external/agent')) {
-      if (loseResponse) { loseResponse = false; throw new Error('response lost after native admission'); }
-      return Response.json({ id: 'receipt-1', assetId, replayed: true }, { status: 202 });
+    assert.equal(new URL(url).pathname, '/api/v1/external/agent');
+    if (typeof init.body !== 'string') {
+      const chunks = [];
+      for await (const chunk of init.body) chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      calls.push({ method: init.method, bytes, headers: init.headers });
+      assert.equal(init.duplex, 'half');
+      throw new Error('response lost after native admission');
     }
-    throw new Error('Unexpected route');
+    calls.push({ method: init.method, body: JSON.parse(init.body) });
+    return Response.json({ id: 'photo-1', replayed: true }, { status: 202 });
   } });
   const client = await connect(t, async () => native);
-  const args = { request_id: 'video-1', message: 'Build the cabinet shown in my video.', files: [filename] };
-  const first = await client.callTool({ name: 'palatial_agent', arguments: args });
-  assert.equal(first.isError, true);
+  const args = { request_id: 'small-photo', message: 'Create the bin in this photo.', files: [filename] };
+  // No verified host limit: the lost response is returned as an unknown outcome carrying the caller's ID.
+  const lost = await client.callTool({ name: 'palatial_agent', arguments: args });
+  assert.equal(lost.isError, true);
+  assert.equal(lost.structuredContent.code, 'AGENT_TURN_OUTCOME_UNKNOWN');
+  assert.equal(lost.structuredContent.request_id, 'small-photo');
+  assert.equal(calls.length, 1);
+  const result = await client.callTool({ name: 'palatial_agent', arguments: args });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.replayed, true);
+  assert.equal(result.structuredContent.request_id, 'small-photo');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, 'POST');
+  assert.match(calls[0].headers['Content-Type'], /^multipart\/form-data/);
+  assert.ok(calls[0].bytes.includes(photo));
+  assert.equal(calls[1].body.requestId, 'small-photo');
+  assert.equal(calls[1].body.files[0].originalName, 'bin.png');
+  assert.equal(calls[1].body.files[0].sizeBytes, photo.length);
+  assert.equal(calls[1].body.files[0].sha256.length, 64);
+  assert.equal(calls[1].body.attachments, undefined);
   const replay = await client.callTool({ name: 'palatial_agent', arguments: args });
-  assert.equal(replay.isError, undefined);
   assert.equal(replay.structuredContent.replayed, true);
-  assert.equal(calls.filter(call => call.route.endsWith('/agent/sources')).length, 1);
-  assert.equal(calls.filter(call => call.route.endsWith('/sources/init')).length, 1);
-  const posts = calls.filter(call => call.route.endsWith('/external/agent'));
-  assert.equal(posts.length, 2);
-  assert.deepEqual(posts[0].body, posts[1].body);
-  assert.deepEqual(posts[0].body, { requestId: 'video-1', message: args.message, assetId, attachments: [attachment] });
-  assert.equal(calls.find(call => call.route === '/bucket/file').headers, undefined);
+  assert.deepEqual(calls[2].body, calls[1].body);
   await writeFile(filename, Buffer.from('changed-source'));
-  const changed = await client.callTool({ name: 'palatial_agent', arguments: args });
-  assert.equal(changed.isError, true);
-  assert.match(changed.content[0].text, /different intent or source bytes/);
-  assert.equal(calls.filter(call => call.route.endsWith('/external/agent')).length, 2);
+  assert.equal((await client.callTool({ name: 'palatial_agent', arguments: args })).isError, true);
+  assert.equal(calls.length, 3);
 });
 
 test('message-only MCP calls omit request identity and remain new requests, while explicit IDs stay unchanged', async t => {
@@ -139,7 +177,9 @@ test('message-only MCP calls omit request identity and remain new requests, whil
   assert.equal(first.isError, undefined);
   assert.equal(second.isError, undefined);
   assert.notEqual(first.structuredContent.id, second.structuredContent.id);
-  assert.deepEqual(posts, [{ message: args.message }, { message: args.message }]);
+  assert.notEqual(posts[0].requestId, posts[1].requestId);
+  assert.deepEqual([first.structuredContent.request_id, second.structuredContent.request_id], posts.map(post => post.requestId));
+  assert.deepEqual(posts.map(post => post.message), [args.message, args.message]);
   assert.equal(Object.hasOwn(args, 'request_id'), false);
   const explicit = { ...args, request_id: 'preserve-this-id' };
   await client.callTool({ name: 'palatial_agent', arguments: explicit });
@@ -147,4 +187,75 @@ test('message-only MCP calls omit request identity and remain new requests, whil
   assert.deepEqual(posts.slice(2), [0, 1].map(() => ({ requestId: explicit.request_id, message: args.message })));
   for (const request_id of ['', null, '../escape', 'x'.repeat(129)]) assert.equal((await client.callTool({ name: 'palatial_agent', arguments: { message: args.message, request_id } })).isError, true);
   assert.equal(posts.length, 4);
+});
+
+test('asset lifecycle tools call their public routes and return the settled result', async t => {
+  const calls = [];
+  const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', fetchImpl: async (url, init) => {
+    calls.push({ path: new URL(url).pathname, method: init.method, body: init.body });
+    const route = new URL(url).pathname.split('/').pop();
+    return Response.json(route === 'retry-export' ? { success: true, export: { status: 'READY' } } : { success: true, status: route === 'archive' ? 'ARCHIVED' : 'READY' });
+  } });
+  const client = await connect(t, async () => native);
+  const id = '68d579ff8078a0b049f7ce9f';
+  const archived = await client.callTool({ name: 'palatial_archive_asset', arguments: { asset_id: id } });
+  const restored = await client.callTool({ name: 'palatial_unarchive_asset', arguments: { asset_id: id } });
+  const exported = await client.callTool({ name: 'palatial_retry_export', arguments: { asset_id: id } });
+  assert.deepEqual(archived.structuredContent, { success: true, status: 'ARCHIVED' });
+  assert.deepEqual(restored.structuredContent, { success: true, status: 'READY' });
+  assert.deepEqual(exported.structuredContent, { success: true, export: { status: 'READY' } });
+  assert.deepEqual(calls, [
+    { path: `/api/v1/external/assets/${id}/archive`, method: 'DELETE', body: undefined },
+    { path: `/api/v1/external/assets/${id}/unarchive`, method: 'POST', body: undefined },
+    { path: `/api/v1/external/assets/${id}/retry-export`, method: 'POST', body: undefined }
+  ]);
+});
+
+test('asset lifecycle tools preserve the plan refusal code and reject bad IDs before transport', async t => {
+  let calls = 0;
+  const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', fetchImpl: async () => {
+    calls++;
+    return Response.json({ statusCode: 403, code: 'PLAN_ARCHIVE_NOT_INCLUDED', message: 'Your plan does not include archiving.', correlationId: 'corr-1' }, { status: 403 });
+  } });
+  const client = await connect(t, async () => native);
+  for (const name of ['palatial_archive_asset', 'palatial_unarchive_asset']) {
+    const result = await client.callTool({ name, arguments: { asset_id: '68d579ff8078a0b049f7ce9f' } });
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.code, 'PLAN_ARCHIVE_NOT_INCLUDED');
+    assert.equal(result.structuredContent.http_status, 403);
+    assert.equal(result.structuredContent.correlationId, 'corr-1');
+    assert.match(result.structuredContent.message, /Your plan does not include archiving/);
+  }
+  assert.equal(calls, 2);
+  for (const asset_id of ['../agent', '']) {
+    assert.equal((await client.callTool({ name: 'palatial_retry_export', arguments: { asset_id } })).isError, true);
+  }
+  assert.equal(calls, 2);
+});
+
+test('a caller request_id survives a lost result: the next call with it returns the same turn, and a generated ID is reported on errors', async t => {
+  const posts = [];
+  let lose = true;
+  const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', hostTimeoutMs: 600_000, sleep: async () => {}, fetchImpl: async (_url, init) => {
+    posts.push(JSON.parse(init.body));
+    if (lose) throw new Error('host gave up; connection closed');
+    return Response.json({ id: 'turn-kept', status: 'running', replayed: posts.length > 1 }, { status: 202 });
+  } });
+  const client = await connect(t, async () => native);
+  const args = { request_id: 'chosen-before-submit', message: 'Build a red bin.' };
+  const first = await client.callTool({ name: 'palatial_agent', arguments: args });
+  assert.equal(first.isError, true);
+  assert.equal(first.structuredContent.code, 'AGENT_TURN_OUTCOME_UNKNOWN');
+  assert.equal(first.structuredContent.request_id, 'chosen-before-submit');
+  assert.equal(posts.length, 4);
+  lose = false;
+  const second = await client.callTool({ name: 'palatial_agent', arguments: args });
+  assert.equal(second.structuredContent.id, 'turn-kept');
+  assert.equal(second.structuredContent.request_id, 'chosen-before-submit');
+  assert.equal(new Set(posts.map(post => JSON.stringify(post))).size, 1);
+  lose = true;
+  const generated = await client.callTool({ name: 'palatial_agent', arguments: { message: 'Build a blue bin.' } });
+  assert.equal(generated.structuredContent.code, 'AGENT_TURN_OUTCOME_UNKNOWN');
+  assert.equal(generated.structuredContent.request_id, posts.at(-1).requestId);
+  assert.equal(posts.length, 6);
 });
