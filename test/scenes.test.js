@@ -458,3 +458,298 @@ test('scene sources accept supported images, videos, point clouds and splats whi
     );
   }
 });
+
+test('viewer GLB download verifies magic bytes, ETag, Content-Length and SHA-256 with caching and optional version', async t => {
+  const glb = Buffer.from('676c5446020000001000000000000000', 'hex');
+  const glbVersion = `sha256:${hash(glb)}`;
+  const directory = await temporary(t);
+  const seen = [];
+  const client = api(async url => {
+    const parsed = new URL(url);
+    seen.push(parsed);
+    if (parsed.pathname.endsWith('/viewer-download')) {
+      return new Response(glb, { headers: { 'content-type': 'model/gltf-binary', etag: `"${glbVersion}"`, 'content-length': String(glb.length) } });
+    }
+    return response({
+      scene_id: sceneId,
+      status: 'delivered',
+      viewer_download: { version: glbVersion, size: glb.length, media_type: 'model/gltf-binary', url: 'https://untrusted.example/steal.glb' }
+    });
+  });
+
+  const first = await client.downloadScene({ scene_id: sceneId, output_dir: directory, viewer: true });
+  assert.equal(first.cached, false);
+  assert.equal(first.package_kind, 'viewer');
+  assert.equal(first.media_type, 'model/gltf-binary');
+  assert.equal(first.version, glbVersion);
+  assert.equal(first.sha256, glbVersion.slice(7));
+  assert.equal(first.bytes, glb.length);
+  assert.ok(first.file.endsWith('.glb'));
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].origin, 'https://dev.example');
+  assert.equal(seen[1].pathname, `/api/v1/external/scene-generations/${sceneId}/viewer-download`);
+  assert.equal(seen[1].searchParams.get('version'), glbVersion);
+
+  const second = await client.downloadScene({ scene_id: sceneId, output_dir: directory, kind: 'viewer' });
+  assert.equal(second.cached, true);
+  assert.equal(second.package_kind, 'viewer');
+  assert.equal(seen.length, 3); // confirmed via GET /scene without re-downloading
+
+  // Explicit version pins /viewer-download?version=... directly.
+  const explicitDir = await temporary(t);
+  const explicitCalls = [];
+  const explicitClient = api(async url => {
+    explicitCalls.push(new URL(url));
+    return new Response(glb, { headers: { 'content-type': 'model/gltf-binary', etag: `"${glbVersion}"`, 'content-length': String(glb.length) } });
+  });
+  const explicit = await explicitClient.downloadScene({ scene_id: sceneId, output_dir: explicitDir, viewer: true, version: glbVersion });
+  assert.equal(explicit.cached, false);
+  assert.equal(explicitCalls.length, 1);
+  assert.equal(explicitCalls[0].searchParams.get('version'), glbVersion);
+
+  // Optional ?version= fallback when report indicates availability without a pre-known version string.
+  const optionalDir = await temporary(t);
+  const optionalCalls = [];
+  const optionalClient = api(async url => {
+    const parsed = new URL(url);
+    optionalCalls.push(parsed);
+    if (parsed.pathname.endsWith('/viewer-download')) {
+      return new Response(glb, { headers: { 'content-type': 'model/gltf-binary', etag: `"${glbVersion}"`, 'content-length': String(glb.length) } });
+    }
+    return response({ scene_id: sceneId, status: 'delivered', viewer_download: { media_type: 'model/gltf-binary' } });
+  });
+  const optionalFirst = await optionalClient.downloadScene({ scene_id: sceneId, output_dir: optionalDir, viewer: true });
+  assert.equal(optionalFirst.cached, false);
+  assert.equal(optionalFirst.version, glbVersion);
+  assert.equal(optionalCalls[1].pathname, `/api/v1/external/scene-generations/${sceneId}/viewer-download`);
+  assert.equal(optionalCalls[1].searchParams.get('version'), null);
+  const optionalSecond = await optionalClient.downloadScene({ scene_id: sceneId, output_dir: optionalDir, viewer: true });
+  assert.equal(optionalSecond.cached, true);
+  assert.equal(optionalSecond.version, glbVersion);
+});
+
+test('viewer GLB download rejects invalid magic, header/digest mismatches, missing availability and conflicting flags', async t => {
+  const glb = Buffer.from('676c5446020000001000000000000000', 'hex');
+  const glbVersion = `sha256:${hash(glb)}`;
+  const badZipAsGlb = Buffer.from('504b030400000000', 'hex');
+  const badZipVersion = `sha256:${hash(badZipAsGlb)}`;
+  const validHeaders = { 'content-type': 'model/gltf-binary', etag: `"${glbVersion}"`, 'content-length': String(glb.length) };
+  const changedGlb = Buffer.from(glb); changedGlb[changedGlb.length - 1] = 0xff;
+
+  for (const [body, headers, reqVersion, expected] of [
+    [badZipAsGlb, { 'content-type': 'model/gltf-binary', etag: `"${badZipVersion}"`, 'content-length': String(badZipAsGlb.length) }, badZipVersion, /not a GLB/],
+    [glb, { ...validHeaders, etag: `"sha256:${'c'.repeat(64)}"` }, glbVersion, /ETag/],
+    [glb, { ...validHeaders, 'content-length': undefined }, glbVersion, /Content-Length/],
+    [glb, { ...validHeaders, 'content-length': String(glb.length + 2) }, glbVersion, /byte count/],
+    [changedGlb, validHeaders, glbVersion, /SHA-256/]
+  ]) {
+    const dir = await temporary(t);
+    const filtered = Object.fromEntries(Object.entries(headers).filter(([, v]) => v !== undefined));
+    const client = api(async () => new Response(body, { headers: filtered }));
+    await assert.rejects(client.downloadScene({ scene_id: sceneId, output_dir: dir, viewer: true, version: reqVersion }), expected);
+    assert.deepEqual(await readdir(dir), []);
+  }
+
+  const missingDir = await temporary(t);
+  const unavailable = api(async () => response({ scene_id: sceneId, status: 'running', viewer_download: null }));
+  await assert.rejects(unavailable.downloadScene({ scene_id: sceneId, output_dir: missingDir, viewer: true }), /No viewer model download/);
+
+  let conflictCalls = 0;
+  const conflictClient = api(async () => { conflictCalls++; return response({}); });
+  await assert.rejects(conflictClient.downloadScene({ scene_id: sceneId, output_dir: missingDir, checkpoint: true, viewer: true }), /at most one/);
+  await assert.rejects(conflictClient.downloadScene({ scene_id: sceneId, output_dir: missingDir, kind: 'viewer', draft_views: true }), /conflicts/);
+  assert.equal(conflictCalls, 0);
+});
+
+test('draft-views download streams latest_draft PNGs via fixed same-origin route, sanitizes names, caches and cleans up on failure', async t => {
+  const pngA = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const pngB = Buffer.from('89504e470d0a1a0a0000000d49484453', 'hex');
+  const digestA = `sha256:${hash(pngA)}`;
+  const digestB = `sha256:${hash(pngB)}`;
+  const pubVersion = `sha256:${hash(Buffer.from('draft-publication-1'))}`;
+  const observedAt = '2026-12-07T11:45:44.000Z';
+  const capturedAt = '2026-12-07T11:45:40.000Z';
+  const draftReport = {
+    scene_id: sceneId,
+    status: 'running',
+    latest_draft: {
+      version: pubVersion,
+      observed_at: observedAt,
+      captured_at: capturedAt,
+      views: [
+        { id: '../../Overview Main', name: 'Overview Main', camera: { near: 0.1, far: 100 }, image: { version: digestA, size: pngA.length, media_type: 'image/png', url: 'https://untrusted.example/steal-a.png' } },
+        { id: 'corner_north', name: 'North Corner', camera: { near: 0.1, far: 100 }, image: { version: digestB, size: pngB.length, media_type: 'image/png', url: 'https://untrusted.example/steal-b.png' } }
+      ]
+    }
+  };
+
+  const directory = await temporary(t);
+  const seen = [];
+  const client = api(async url => {
+    const parsed = new URL(url);
+    seen.push(parsed);
+    if (parsed.pathname.endsWith('/draft-views/file')) {
+      assert.equal(parsed.origin, 'https://dev.example');
+      assert.equal(parsed.searchParams.get('publication'), pubVersion);
+      const body = parsed.searchParams.get('digest') === digestA ? pngA : pngB;
+      const digest = parsed.searchParams.get('digest');
+      return new Response(body, { headers: { 'content-type': 'image/png', etag: `"${digest}"`, 'content-length': String(body.length) } });
+    }
+    return response(draftReport);
+  });
+
+  const first = await client.downloadScene({ scene_id: sceneId, output_dir: directory, draft_views: true });
+  assert.equal(first.cached, false);
+  assert.equal(first.package_kind, 'draft_views');
+  assert.equal(first.version, pubVersion);
+  assert.equal(first.observed_at, observedAt);
+  assert.equal(first.captured_at, capturedAt);
+  assert.equal(first.count, 2);
+  assert.equal(first.views.length, 2);
+  for (const view of first.views) {
+    assert.equal(path.dirname(view.file), path.resolve(directory));
+    assert.ok(view.file.endsWith('.png'));
+    assert.equal(view.cached, false);
+  }
+  assert.deepEqual(await readFile(first.views[0].file), pngA);
+  assert.deepEqual(await readFile(first.views[1].file), pngB);
+  assert.equal(seen.length, 3); // 1 GET scene + 2 GET draft-views/file
+
+  // Cached re-run reads scene report once and downloads 0 images.
+  const second = await client.downloadDraftViews({ scene_id: sceneId, output_dir: directory });
+  assert.equal(second.cached, true);
+  assert.equal(second.count, 2);
+  assert.ok(second.views.every(v => v.cached === true));
+  assert.equal(seen.length, 4);
+
+  // Stale publication version is rejected before downloading.
+  const staleDir = await temporary(t);
+  await assert.rejects(client.downloadDraftViews({ scene_id: sceneId, output_dir: staleDir, version: `sha256:${'d'.repeat(64)}` }), /draft version changed/);
+  assert.deepEqual(await readdir(staleDir), []);
+
+  // Existing modified file is preserved without overwriting.
+  await writeFile(first.views[0].file, 'user-edited');
+  await assert.rejects(client.downloadDraftViews({ scene_id: sceneId, output_dir: directory }), /already exists/);
+  assert.equal(await readFile(first.views[0].file, 'utf8'), 'user-edited');
+
+  // Mid-batch failure (view 2 fails signature check) cleans up view 1 too.
+  const failDir = await temporary(t);
+  const failing = api(async url => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/draft-views/file')) {
+      if (parsed.searchParams.get('digest') === digestA) {
+        return new Response(pngA, { headers: { 'content-type': 'image/png', etag: `"${digestA}"`, 'content-length': String(pngA.length) } });
+      }
+      const badPng = Buffer.from('not-a-png-payload');
+      const badDigest = `sha256:${hash(badPng)}`;
+      return new Response(badPng, { headers: { 'content-type': 'image/png', etag: `"${badDigest}"`, 'content-length': String(badPng.length) } });
+    }
+    return response({
+      ...draftReport,
+      latest_draft: {
+        ...draftReport.latest_draft,
+        views: [
+          draftReport.latest_draft.views[0],
+          { id: 'bad', name: 'Bad', image: { version: `sha256:${hash(Buffer.from('not-a-png-payload'))}`, media_type: 'image/png' } }
+        ]
+      }
+    });
+  });
+  await assert.rejects(failing.downloadDraftViews({ scene_id: sceneId, output_dir: failDir }), /not a valid image\/png/);
+  assert.deepEqual(await readdir(failDir), []);
+
+  // Missing latest_draft fails clearly.
+  const emptyDir = await temporary(t);
+  const noDraft = api(async () => response({ scene_id: sceneId, status: 'preparing', latest_draft: null }));
+  await assert.rejects(noDraft.downloadDraftViews({ scene_id: sceneId, output_dir: emptyDir }), /No draft views/);
+});
+
+test('POST /start handles 202 Accepted with preparing status, idempotent replay, and structured 409 conflict', async () => {
+  const preparingState = {
+    scene_id: sceneId,
+    status: 'preparing',
+    phase: 'preparing',
+    progress: 0,
+    step: null,
+    created_at: '2026-12-07T10:00:00.000Z',
+    updated_at: '2026-12-07T10:00:00.000Z',
+    completed_at: null,
+    uploads: []
+  };
+  let calls = 0;
+  const accepted = api(async () => {
+    calls++;
+    return new Response(JSON.stringify(preparingState), { status: 202, headers: { 'content-type': 'application/json' } });
+  });
+  const first = await accepted.createScene(input);
+  assert.equal(first.scene_id, sceneId);
+  assert.equal(first.status, 'preparing');
+  assert.equal(first.progress, 0);
+  assert.equal(first.step, null);
+  assert.equal(first.created_at, '2026-12-07T10:00:00.000Z');
+  assert.equal(first.completed_at, null);
+  const replay = await accepted.createScene(input);
+  assert.deepEqual(replay, preparingState);
+  assert.equal(calls, 2);
+
+  const conflict = api(async () => Response.json(
+    { statusCode: 409, code: 'request_id_reused', message: 'The request ID belongs to a different scene start request.' },
+    { status: 409 }
+  ));
+  await assert.rejects(conflict.createScene(input), error => {
+    assert.equal(error.code, 'request_id_reused');
+    assert.equal(error.http_status, 409);
+    return true;
+  });
+});
+
+test('scrubbed External Scene API responses with progress, step, timestamps and stripped internal fields work end-to-end', async t => {
+  const glb = Buffer.from('676c5446020000001000000000000000', 'hex');
+  const glbVersion = `sha256:${hash(glb)}`;
+  const scrubbedReport = {
+    scene_id: sceneId,
+    status: 'delivered',
+    phase: 'delivered',
+    progress: 100,
+    step: 'delivery',
+    created_at: '2026-12-07T10:00:00.000Z',
+    updated_at: '2026-12-07T11:46:00.000Z',
+    completed_at: '2026-12-07T11:46:00.000Z',
+    sources: [{ filename: 'room.png', media_type: 'image/png', sha256: hash(Buffer.from('photo')), bytes: 5 }],
+    objects: [{ id: 'table-1', name: 'Worktable', state: 'accepted', placement: 'placed', target_size: { width: 0.88, depth: 0.46, height: 0.75 }, attempts: [{ state: 'completed', outcome: 'accepted' }] }],
+    cancellation: { requested: false, scene_cancelled: false, unconfirmed_count: 0 },
+    next_message: { action: 'continue', requires_confirm_spend: true, accepts_text: true, requires_text: true, expected_head: null, regenerable_objects: [], reason: null },
+    download: { version, size: zip.length, url: `/api/v1/external/scene-generations/${sceneId}/download?version=${encodeURIComponent(version)}` },
+    viewer_download: { version: glbVersion, size: glb.length, media_type: 'model/gltf-binary', url: `/api/v1/external/scene-generations/${sceneId}/viewer-download?version=${encodeURIComponent(glbVersion)}` },
+    checkpoint_download: { version, size: zip.length, captured_at: '2026-12-07T11:45:44.000Z', url: `/api/v1/external/scene-generations/${sceneId}/checkpoint-download?version=${encodeURIComponent(version)}` }
+  };
+  const client = api(async url => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/download')) return new Response(zip, { headers: { 'content-type': 'application/zip', etag: `"${version}"`, 'content-length': String(zip.length) } });
+    if (parsed.pathname.endsWith('/checkpoint-download')) return new Response(zip, { headers: { 'content-type': 'application/zip', etag: `"${version}"`, 'content-length': String(zip.length) } });
+    if (parsed.pathname.endsWith('/viewer-download')) return new Response(glb, { headers: { 'content-type': 'model/gltf-binary', etag: `"${glbVersion}"`, 'content-length': String(glb.length) } });
+    return response(scrubbedReport);
+  });
+
+  const fetched = await client.getScene(sceneId);
+  assert.equal(fetched.progress, 100);
+  assert.equal(fetched.step, 'delivery');
+  assert.equal(fetched.created_at, '2026-12-07T10:00:00.000Z');
+  assert.equal(fetched.updated_at, '2026-12-07T11:46:00.000Z');
+  assert.equal(fetched.completed_at, '2026-12-07T11:46:00.000Z');
+  assert.equal(fetched.checkpoint_download.captured_at, '2026-12-07T11:45:44.000Z');
+  assert.equal(fetched.objects[0].dimension_description, undefined);
+  assert.equal(fetched.sources[0].key, undefined);
+  assert.equal(fetched.next_message.price_basis, undefined);
+
+  // All three download modes coexist in the same output_dir without colliding.
+  const dir = await temporary(t);
+  const simRes = await client.downloadScene({ scene_id: sceneId, output_dir: dir });
+  const chkRes = await client.downloadScene({ scene_id: sceneId, output_dir: dir, checkpoint: true });
+  const glbRes = await client.downloadScene({ scene_id: sceneId, output_dir: dir, viewer: true });
+  assert.notEqual(simRes.file, chkRes.file);
+  assert.notEqual(simRes.file, glbRes.file);
+  assert.notEqual(chkRes.file, glbRes.file);
+  assert.equal(glbRes.package_kind, 'viewer');
+  assert.equal(chkRes.package_kind, 'checkpoint');
+});

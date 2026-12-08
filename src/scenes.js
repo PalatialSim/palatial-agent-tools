@@ -94,7 +94,33 @@ export const messageSceneSchema = z.object({
   regenerateObjects: z.array(sceneObjectIdSchema).min(1).max(1000).describe('Failed or dropped object IDs from next_message.regenerable_objects to rebuild; only with next_message.action continue, so it always needs confirmSpend.').optional()
 }).strict().refine(input => !input.regenerateObjects || input.confirmSpend === true, { path: ['confirmSpend'], message: 'Rebuilding objects is new paid work: regenerateObjects needs confirmSpend: true.' });
 export const retrySceneStartSchema = z.object({ scene_id: sceneIdSchema, confirm_spend: z.literal(true).describe('Explicit spending authorization for retrying the frozen confirmed start; the server must prove no native execution occurred.') }).strict();
-export const downloadSceneSchema = z.object({ scene_id: sceneIdSchema, output_dir: z.string().min(1), version: sceneDigestSchema.describe('Optional exact version. Checkpoint mode requires the current checkpoint_download.version.').optional(), checkpoint: z.boolean().describe('Download the current viewing/editing checkpoint instead of the accepted simulator export.').optional() }).strict();
+export const downloadKindSchema = z.enum(['simulator', 'checkpoint', 'viewer', 'draft_views']);
+export const downloadDraftViewsSchema = z.object({
+  scene_id: sceneIdSchema,
+  output_dir: z.string().min(1),
+  version: sceneDigestSchema.describe('Optional exact latest_draft.version (publication digest) to pin.').optional()
+}).strict();
+export const downloadSceneSchema = z.object({
+  scene_id: sceneIdSchema,
+  output_dir: z.string().min(1),
+  version: sceneDigestSchema.describe('Optional exact version. Defaults to the current active version for the selected download mode.').optional(),
+  kind: downloadKindSchema.describe('Download target: simulator (accepted USD/simulation ZIP, default), checkpoint (viewing/editing checkpoint ZIP), viewer (delivered scene.glb model), or draft_views (latest_draft.views[] preview images).').optional(),
+  checkpoint: z.boolean().describe('Download the current viewing/editing checkpoint ZIP instead of the accepted simulator export.').optional(),
+  viewer: z.boolean().describe('Download the delivered scene.glb viewer model instead of the accepted simulator export.').optional(),
+  draft_views: z.boolean().describe('Download customer-safe latest_draft.views[] preview images into output_dir.').optional()
+}).strict().superRefine((input, ctx) => {
+  const selected = [
+    input.checkpoint ? 'checkpoint' : null,
+    input.viewer ? 'viewer' : null,
+    input.draft_views ? 'draft_views' : null
+  ].filter(Boolean);
+  if (selected.length > 1) {
+    ctx.addIssue({ code: 'custom', message: 'Choose at most one of checkpoint, viewer, or draft_views.' });
+  }
+  if (input.kind && selected.length === 1 && selected[0] !== input.kind) {
+    ctx.addIssue({ code: 'custom', message: `Download kind '${input.kind}' conflicts with ${selected[0]}: true.` });
+  }
+});
 
 const inlineLimit = 32 * 1024 ** 2;
 const receiptLimit = 64 * 1024;
@@ -208,10 +234,12 @@ export async function createScene(client, input) {
     }
     sources.push(source);
   }
-  const state = await client.request(`workspaces/${p.workspace}/scene-generations/start`, { method: 'POST', body: {
+  const state = await client.request(`workspaces/${p.workspace}/scene-generations/start`, { method: 'POST', structuredErrors: true, body: {
     request_id: p.request_id, description: p.description, sources, autoContinue: p.auto_continue,
     confirm_spend: p.confirm_spend, ...(p.floor_plan ? { floor_plan: p.floor_plan } : {}), ...(p.options ? { options: p.options } : {})
   } });
+  // POST /start returns 202 Accepted (or 200) immediately with status "preparing" or "uploading";
+  // identical request_id replays return the same scene without conflict, and callers poll getScene.
   const sceneId = sceneIdSchema.parse(state.scene_id);
   try {
     for (const upload of state.uploads || []) {
@@ -233,10 +261,13 @@ export async function createScene(client, input) {
   } finally { await closeSources(files); }
 }
 /**
- * Reads a scene. The body includes `next_message`, which says what a message sent now would do
- * (`relay`, `answer`, `resume`, `continue`, `retry_start` or `none`), whether it needs text or
- * `confirm_spend`, and the `expected_head` to pin it to. `next_message` is null only when the
- * server could not read the scene's state.
+ * Reads a scene. Customer-safe fields include `status`, `phase`, `progress` (0..100), `step`
+ * (`references`, `planning`, `objects`, `assembly`, `review`, `delivery`), lifecycle timestamps
+ * (`created_at`, `updated_at`, `completed_at`), `objects`, `download`, `viewer_download`,
+ * `checkpoint_download` (with `captured_at`), `latest_draft` (`views[]`), and `next_message`,
+ * which says what a message sent now would do (`relay`, `answer`, `resume`, `continue`,
+ * `retry_start` or `none`), whether it needs text or `confirm_spend`, and the `expected_head`
+ * to pin it to. `next_message` is null only when the server could not read the scene's state.
  */
 export function getScene(client, sceneId) { return client.request(route(sceneId)); }
 /**
@@ -258,7 +289,7 @@ export function getScene(client, sceneId) { return client.request(route(sceneId)
  * `scene_object_regeneration_unavailable`) and spend consent (409 `confirm_spend_required`). Every 409 and 400 refusal
  * above carries `next_message`, kept on the error. A message never stops a scene.
  * The receipt is `{ scene_id, message, scene }`; `message` has `request_id`, `action`, `expected_head`,
- * `instruction_applied`, `guidance_status`, `regenerate_objects`, `price_basis`, `replayed` and `at`.
+ * `instruction_applied`, `guidance_status`, `regenerate_objects`, `replayed` and `at`.
  * Omitting `requestId` generates one; it is returned on the receipt and on errors. The same ID and body replay the
  * receipt; a refusal (HTTP 4xx) records nothing, so a corrected request may reuse the ID, except after 409
  * `request_id_reused`. After 503 `scene_message_unconfirmed` or a lost response, send the same ID and body again.
@@ -329,46 +360,362 @@ async function assertMissing(filename) {
   catch (error) { if (error.code === 'ENOENT') return; throw error; }
   throw new Error('Output already exists. Choose a new output directory.');
 }
-async function confirmedVersion(client, sceneId, checkpoint = false) {
+const downloadSpecs = {
+  simulator: {
+    reportField: 'download',
+    endpoint: 'download',
+    stemKind: 'scene',
+    ext: '.zip',
+    missingMessage: 'No scene download is currently available for this scene.',
+    changedMessage: 'The scene download version changed. Refresh and try again.',
+    notFileMessage: 'Scene archive must be a regular file before it can be reused.',
+    sizeInvalidMessage: 'Scene archive size is invalid.',
+    notBinaryMessage: 'Scene download did not return an archive.',
+    etagMessage: 'Scene archive ETag does not match the requested delivery version.',
+    lengthMessage: 'Scene archive Content-Length is missing or invalid.',
+    exceedsLengthMessage: 'Scene archive byte count exceeds Content-Length.',
+    lengthMismatchMessage: 'Scene archive byte count does not match Content-Length.',
+    digestMessage: 'Scene archive SHA-256 does not match the requested delivery version.',
+    magicError: 'Downloaded scene is not a ZIP archive.',
+    magicBytes: 4,
+    hasValidMagic: sig => ['504b0304', '504b0506', '504b0708'].includes(sig.subarray(0, 4).toString('hex')),
+    extras: {}
+  },
+  checkpoint: {
+    reportField: 'checkpoint_download',
+    endpoint: 'checkpoint-download',
+    stemKind: 'checkpoint',
+    ext: '.zip',
+    missingMessage: 'No checkpoint download is currently available for this scene.',
+    changedMessage: 'The scene checkpoint version changed. Refresh and try again.',
+    notFileMessage: 'Scene archive must be a regular file before it can be reused.',
+    sizeInvalidMessage: 'Scene archive size is invalid.',
+    notBinaryMessage: 'Scene download did not return an archive.',
+    etagMessage: 'Scene archive ETag does not match the requested delivery version.',
+    lengthMessage: 'Scene archive Content-Length is missing or invalid.',
+    exceedsLengthMessage: 'Scene archive byte count exceeds Content-Length.',
+    lengthMismatchMessage: 'Scene archive byte count does not match Content-Length.',
+    digestMessage: 'Scene archive SHA-256 does not match the requested delivery version.',
+    magicError: 'Downloaded scene is not a ZIP archive.',
+    magicBytes: 4,
+    hasValidMagic: sig => ['504b0304', '504b0506', '504b0708'].includes(sig.subarray(0, 4).toString('hex')),
+    extras: { package_kind: 'checkpoint' }
+  },
+  viewer: {
+    reportField: 'viewer_download',
+    endpoint: 'viewer-download',
+    stemKind: 'viewer',
+    ext: '.glb',
+    missingMessage: 'No viewer model download is currently available for this scene.',
+    changedMessage: 'The scene viewer model version changed. Refresh and try again.',
+    notFileMessage: 'Scene viewer model must be a regular file before it can be reused.',
+    sizeInvalidMessage: 'Scene viewer model size is invalid.',
+    notBinaryMessage: 'Scene viewer download did not return a GLB model.',
+    etagMessage: 'Scene viewer model ETag does not match the requested delivery version.',
+    lengthMessage: 'Scene viewer model Content-Length is missing or invalid.',
+    exceedsLengthMessage: 'Scene viewer model byte count exceeds Content-Length.',
+    lengthMismatchMessage: 'Scene viewer model byte count does not match Content-Length.',
+    digestMessage: 'Scene viewer model SHA-256 does not match the requested delivery version.',
+    magicError: 'Downloaded scene viewer model is not a GLB file.',
+    magicBytes: 4,
+    hasValidMagic: sig => sig.length >= 4 && sig.subarray(0, 4).toString('hex') === '676c5446',
+    extras: { package_kind: 'viewer', media_type: 'model/gltf-binary' }
+  }
+};
+const draftViewMediaExtensions = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp'
+};
+function hasValidImageSignature(signature, mediaType) {
+  if (mediaType === 'image/png') return signature.length >= 4 && signature.subarray(0, 4).toString('hex') === '89504e47';
+  if (mediaType === 'image/jpeg') return signature.length >= 3 && signature.subarray(0, 3).toString('hex') === 'ffd8ff';
+  if (mediaType === 'image/webp') {
+    return signature.length >= 12
+      && signature.subarray(0, 4).toString('hex') === '52494646'
+      && signature.subarray(8, 12).toString('hex') === '57454250';
+  }
+  return false;
+}
+function parseQuotedDigestEtag(etag) {
+  if (typeof etag !== 'string') return null;
+  const match = etag.match(/^"(sha256:[a-f0-9]{64})"$/);
+  return match ? match[1] : null;
+}
+function resolveDownloadKind(parsed) {
+  return parsed.kind ?? (parsed.checkpoint ? 'checkpoint' : parsed.viewer ? 'viewer' : parsed.draft_views ? 'draft_views' : 'simulator');
+}
+async function confirmedVersion(client, sceneId, kind = 'simulator') {
   const report = await getScene(client, sceneId);
-  const parsed = sceneDigestSchema.safeParse((checkpoint ? report?.checkpoint_download : report?.download)?.version);
+  const spec = downloadSpecs[kind];
+  const parsed = sceneDigestSchema.safeParse(report?.[spec.reportField]?.version);
   return parsed.success ? parsed.data : null;
 }
-export async function downloadScene(client, input) {
-  const { scene_id, output_dir, version: requestedVersion, checkpoint = false } = downloadSceneSchema.parse(input);
-  const directory = await resolveOutputDirectory(output_dir);
-  const reported = checkpoint ? await confirmedVersion(client, scene_id, true) : null;
-  if (checkpoint && !reported) throw new Error('No checkpoint download is currently available for this scene.');
-  if (checkpoint && requestedVersion && requestedVersion !== reported) throw new Error('The scene checkpoint version changed. Refresh and try again.');
-  const version = checkpoint ? reported : requestedVersion || sceneDigestSchema.parse((await getScene(client, scene_id)).download?.version);
-  const stem = `${scene_id}-${checkpoint ? 'checkpoint' : 'scene'}-${version.slice(7, 19)}`;
-  const destination = path.join(directory, `${stem}.zip`);
-  const receiptPath = path.join(directory, `${stem}-receipt.json`);
-  const loaded = await loadReceipt(receiptPath);
+async function tryReuseCachedBinary({ scene_id, version, destination, receiptPath, loaded, client, spec, kind, confirmWithReport }) {
   const receipt = loaded.parsed;
   const metadataMatches = Boolean(receipt && receipt.scene_id === scene_id && receipt.version === version && receipt.api_origin === client.base.origin && receipt.file === destination && receipt.sha256 === version.slice(7));
-  if (metadataMatches) {
-    let info;
-    try { info = await lstat(destination); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (info) {
-      if (info.isSymbolicLink() || !info.isFile()) throw new Error('Scene archive must be a regular file before it can be reused.');
-      if (!Number.isSafeInteger(receipt.bytes) || receipt.bytes < 1 || !Number.isSafeInteger(info.size)) throw new Error('Scene archive size is invalid.');
-      if (info.size === receipt.bytes) {
-        const archived = await digestRegularFile(destination, receipt.bytes);
-        if (archived.sha256 === receipt.sha256 && (checkpoint || !requestedVersion || await confirmedVersion(client, scene_id) === version)) {
-          return publishedReceipt({ scene_id, version, file: destination, sha256: archived.sha256, bytes: archived.size, downloaded_at: receipt.downloaded_at, api_origin: client.base.origin }, { receipt_file: receiptPath, cached: true, ...(checkpoint ? { package_kind: 'checkpoint' } : {}) });
+  if (!metadataMatches) return null;
+  let info;
+  try { info = await lstat(destination); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (!info) return null;
+  if (info.isSymbolicLink() || !info.isFile()) throw new Error(spec.notFileMessage);
+  if (!Number.isSafeInteger(receipt.bytes) || receipt.bytes < 1 || !Number.isSafeInteger(info.size)) throw new Error(spec.sizeInvalidMessage);
+  if (info.size !== receipt.bytes) return null;
+  const archived = await digestRegularFile(destination, receipt.bytes);
+  if (archived.sha256 !== receipt.sha256) return null;
+  if (confirmWithReport && await confirmedVersion(client, scene_id, kind) !== version) return null;
+  return publishedReceipt({ scene_id, version, file: destination, sha256: archived.sha256, bytes: archived.size, downloaded_at: receipt.downloaded_at, api_origin: client.base.origin }, { receipt_file: receiptPath, cached: true, ...spec.extras });
+}
+export async function downloadDraftViews(client, input) {
+  const { scene_id, output_dir, version: requestedVersion } = downloadDraftViewsSchema.parse(input);
+  const directory = await resolveOutputDirectory(output_dir);
+  const report = await getScene(client, scene_id);
+  const draft = report?.latest_draft;
+  if (!draft || typeof draft !== 'object' || !Array.isArray(draft.views) || draft.views.length === 0) {
+    throw new Error('No draft views are currently available for this scene.');
+  }
+  const publicationParsed = sceneDigestSchema.safeParse(draft.version);
+  if (!publicationParsed.success) throw new Error('No draft views are currently available for this scene.');
+  const publication = publicationParsed.data;
+  if (requestedVersion && requestedVersion !== publication) {
+    throw new Error('The scene draft version changed. Refresh and try again.');
+  }
+  const planned = draft.views.map((view, index) => {
+    if (!view || typeof view !== 'object' || !view.image || typeof view.image !== 'object') {
+      throw new Error('Draft view entry is missing image metadata.');
+    }
+    const imageVersion = sceneDigestSchema.parse(view.image.version);
+    const rawMediaType = view.image.media_type === undefined ? 'image/png' : String(view.image.media_type).split(';')[0].trim().toLowerCase();
+    const ext = draftViewMediaExtensions[rawMediaType];
+    if (!ext) throw new Error('Draft view image has an unsupported media type.');
+    const id = typeof view.id === 'string' && view.id.trim() ? view.id.trim() : `view-${index + 1}`;
+    const name = typeof view.name === 'string' && view.name.trim() ? view.name.trim() : id;
+    const slug = id.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[._-]+|[._-]+$/g, '').slice(0, 64) || `view-${index + 1}`;
+    const filename = `${String(index + 1).padStart(2, '0')}-${slug}-${imageVersion.slice(7, 19)}${ext}`;
+    const destination = path.join(directory, filename);
+    if (path.dirname(destination) !== directory) throw new Error('Invalid draft view output filename.');
+    return { id, name, version: imageVersion, sha256: imageVersion.slice(7), media_type: rawMediaType, destination };
+  });
+  const receiptPath = path.join(directory, `${scene_id}-draft-views-${publication.slice(7, 19)}-receipt.json`);
+  const loaded = await loadReceipt(receiptPath);
+  const prior = loaded.parsed;
+  const priorMatches = Boolean(prior && prior.scene_id === scene_id && prior.version === publication && prior.api_origin === client.base.origin && Array.isArray(prior.views));
+  const resolved = [];
+  for (const plan of planned) {
+    let cachedEntry = null;
+    if (priorMatches) {
+      const priorView = prior.views.find(entry => entry && entry.file === plan.destination && entry.version === plan.version && entry.sha256 === plan.sha256 && Number.isSafeInteger(entry.bytes) && entry.bytes >= 1);
+      if (priorView) {
+        let info;
+        try { info = await lstat(plan.destination); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+        if (info) {
+          if (info.isSymbolicLink() || !info.isFile()) throw new Error('Draft view image must be a regular file before it can be reused.');
+          if (!Number.isSafeInteger(info.size)) throw new Error('Draft view image size is invalid.');
+          if (info.size === priorView.bytes) {
+            const archived = await digestRegularFile(plan.destination, priorView.bytes);
+            if (archived.sha256 === plan.sha256) {
+              cachedEntry = { id: plan.id, name: plan.name, version: plan.version, media_type: plan.media_type, file: plan.destination, sha256: archived.sha256, bytes: archived.size, cached: true };
+            }
+          }
         }
       }
     }
+    resolved.push({ plan, cachedEntry });
   }
-  await assertMissing(destination);
-  if (loaded.exists) await unlink(receiptPath);
+  const observedAt = typeof draft.observed_at === 'string' && draft.observed_at.length <= 40 ? draft.observed_at : undefined;
+  const capturedAt = typeof draft.captured_at === 'string' && draft.captured_at.length <= 40 ? draft.captured_at : undefined;
+  if (resolved.every(item => item.cachedEntry)) {
+    const downloadedAt = typeof prior.downloaded_at === 'string' && prior.downloaded_at.length <= 40 ? prior.downloaded_at : undefined;
+    return {
+      scene_id, package_kind: 'draft_views', version: publication,
+      ...(observedAt ? { observed_at: observedAt } : {}),
+      ...(capturedAt ? { captured_at: capturedAt } : {}),
+      output_dir: directory, receipt_file: receiptPath, api_origin: client.base.origin,
+      ...(downloadedAt ? { downloaded_at: downloadedAt } : {}),
+      cached: true, count: resolved.length, views: resolved.map(item => item.cachedEntry)
+    };
+  }
+  for (const item of resolved) {
+    if (!item.cachedEntry) await assertMissing(item.plan.destination);
+  }
   await mkdir(directory, { recursive: true });
   await assertResolvedDirectory(directory);
-  const file = await open(destination, 'wx', 0o600);
+  const createdFiles = [];
+  const views = [];
+  try {
+    for (const { plan, cachedEntry } of resolved) {
+      if (cachedEntry) { views.push(cachedEntry); continue; }
+      const file = await open(plan.destination, 'wx', 0o600);
+      let fileComplete = false;
+      let response;
+      const controller = new AbortController();
+      let idleTimer;
+      const armIdle = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => controller.abort(new Error('Draft view download timed out without progress.')), 60000);
+        idleTimer.unref?.();
+      };
+      try {
+        armIdle();
+        // Always use the fixed same-origin route; never follow view.image.url directly.
+        response = await client.request(
+          `${route(scene_id)}/draft-views/file?publication=${encodeURIComponent(publication)}&digest=${encodeURIComponent(plan.version)}`,
+          { raw: true, timeoutMs: null, signal: controller.signal }
+        );
+        if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('Draft view download did not return an image.');
+        if (response.headers.get('etag') !== `"${plan.version}"`) throw new Error('Draft view ETag does not match the requested image version.');
+        const lengthHeader = response.headers.get('content-length');
+        const expectedBytes = Number(lengthHeader);
+        if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error('Draft view Content-Length is missing or invalid.');
+        const hash = createHash('sha256');
+        let bytes = 0;
+        let signature = Buffer.alloc(0);
+        for await (const chunk of response.body) {
+          armIdle();
+          bytes += chunk.byteLength;
+          if (bytes > expectedBytes) throw new Error('Draft view byte count exceeds Content-Length.');
+          if (signature.length < 12) signature = Buffer.concat([signature, Buffer.from(chunk.subarray(0, 12 - signature.length))]);
+          hash.update(chunk);
+          await file.writeFile(chunk);
+        }
+        if (!hasValidImageSignature(signature, plan.media_type)) throw new Error(`Downloaded draft view is not a valid ${plan.media_type} image.`);
+        if (bytes !== expectedBytes) throw new Error('Draft view byte count does not match Content-Length.');
+        const sha256 = hash.digest('hex');
+        if (`sha256:${sha256}` !== plan.version) throw new Error('Draft view SHA-256 does not match the requested image version.');
+        await file.sync();
+        fileComplete = true;
+        createdFiles.push(plan.destination);
+        views.push({ id: plan.id, name: plan.name, version: plan.version, media_type: plan.media_type, file: plan.destination, sha256, bytes, cached: false });
+      } finally {
+        clearTimeout(idleTimer);
+        if (!fileComplete) {
+          controller.abort();
+          try { await response?.body?.cancel(); } catch { /* already locked or closed */ }
+        }
+        try { await file.close(); }
+        finally { if (!fileComplete) await unlink(plan.destination).catch(() => {}); }
+      }
+    }
+    const downloadedAt = new Date().toISOString();
+    const receipt = {
+      scene_id, package_kind: 'draft_views', version: publication,
+      ...(observedAt ? { observed_at: observedAt } : {}),
+      ...(capturedAt ? { captured_at: capturedAt } : {}),
+      output_dir: directory, downloaded_at: downloadedAt, api_origin: client.base.origin,
+      views: views.map(({ id, name, version: viewVersion, media_type, file, sha256, bytes }) => ({ id, name, version: viewVersion, media_type, file, sha256, bytes }))
+    };
+    if (loaded.exists) await unlink(receiptPath);
+    await writeFile(receiptPath, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    return {
+      scene_id, package_kind: 'draft_views', version: publication,
+      ...(observedAt ? { observed_at: observedAt } : {}),
+      ...(capturedAt ? { captured_at: capturedAt } : {}),
+      output_dir: directory, receipt_file: receiptPath, api_origin: client.base.origin,
+      downloaded_at: downloadedAt, cached: false, count: views.length, views
+    };
+  } catch (error) {
+    await Promise.all(createdFiles.map(filename => unlink(filename).catch(() => {})));
+    throw error;
+  }
+}
+export async function downloadScene(client, input) {
+  const parsed = downloadSceneSchema.parse(input);
+  const kind = resolveDownloadKind(parsed);
+  if (kind === 'draft_views') {
+    return downloadDraftViews(client, { scene_id: parsed.scene_id, output_dir: parsed.output_dir, ...(parsed.version ? { version: parsed.version } : {}) });
+  }
+  const { scene_id, output_dir, version: requestedVersion } = parsed;
+  const spec = downloadSpecs[kind];
+  const directory = await resolveOutputDirectory(output_dir);
+  let version = null;
+  let reportChecked = false;
+  if (kind === 'checkpoint') {
+    const reported = await confirmedVersion(client, scene_id, 'checkpoint');
+    reportChecked = true;
+    if (!reported) throw new Error(spec.missingMessage);
+    if (requestedVersion && requestedVersion !== reported) throw new Error(spec.changedMessage);
+    version = reported;
+  } else if (requestedVersion) {
+    version = requestedVersion;
+  } else {
+    const report = await getScene(client, scene_id);
+    reportChecked = true;
+    const descriptor = report?.[spec.reportField];
+    if (!descriptor || typeof descriptor !== 'object') throw new Error(spec.missingMessage);
+    if (descriptor.version !== undefined) {
+      version = sceneDigestSchema.parse(descriptor.version);
+    }
+  }
+  if (version) {
+    const stem = `${scene_id}-${spec.stemKind}-${version.slice(7, 19)}`;
+    const destination = path.join(directory, `${stem}${spec.ext}`);
+    const receiptPath = path.join(directory, `${stem}-receipt.json`);
+    const loaded = await loadReceipt(receiptPath);
+    const cached = await tryReuseCachedBinary({ scene_id, version, destination, receiptPath, loaded, client, spec, kind, confirmWithReport: !reportChecked });
+    if (cached) return cached;
+    await assertMissing(destination);
+    if (loaded.exists) await unlink(receiptPath);
+    await mkdir(directory, { recursive: true });
+    await assertResolvedDirectory(directory);
+    const file = await open(destination, 'wx', 0o600);
+    let complete = false;
+    let response;
+    const controller = new AbortController();
+    let idleTimer;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(new Error('Scene download timed out without progress.')), 60000);
+      idleTimer.unref?.();
+    };
+    try {
+      // A progressing archive or viewer model may take longer than the JSON request deadline.
+      armIdle();
+      response = await client.request(`${route(scene_id)}/${spec.endpoint}?version=${encodeURIComponent(version)}`, { raw: true, timeoutMs: null, signal: controller.signal });
+      // The API streams the accepted payload; it never requires credentialed redirects.
+      if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error(spec.notBinaryMessage);
+      if (response.headers.get('etag') !== `"${version}"`) throw new Error(spec.etagMessage);
+      const lengthHeader = response.headers.get('content-length');
+      const expectedBytes = Number(lengthHeader);
+      if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error(spec.lengthMessage);
+      const hash = createHash('sha256');
+      let bytes = 0;
+      let signature = Buffer.alloc(0);
+      for await (const chunk of response.body) {
+        armIdle();
+        bytes += chunk.byteLength;
+        if (bytes > expectedBytes) throw new Error(spec.exceedsLengthMessage);
+        if (signature.length < spec.magicBytes) signature = Buffer.concat([signature, Buffer.from(chunk.subarray(0, spec.magicBytes - signature.length))]);
+        hash.update(chunk);
+        await file.writeFile(chunk);
+      }
+      if (!spec.hasValidMagic(signature)) throw new Error(spec.magicError);
+      if (bytes !== expectedBytes) throw new Error(spec.lengthMismatchMessage);
+      const sha256 = hash.digest('hex');
+      if (`sha256:${sha256}` !== version) throw new Error(spec.digestMessage);
+      await file.sync();
+      const receipt = { scene_id, version, file: destination, sha256, bytes, downloaded_at: new Date().toISOString(), api_origin: client.base.origin, validation: 'not_inspected', simulator_acceptance: 'not_tested' };
+      await writeFile(receiptPath, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      complete = true;
+      return publishedReceipt(receipt, { receipt_file: receiptPath, cached: false, ...spec.extras });
+    } finally {
+      clearTimeout(idleTimer);
+      if (!complete) {
+        controller.abort();
+        // Header failures leave a response that was never iterated. Cancel it as
+        // well as aborting fetch; an already-locked/closed stream may reject.
+        try { await response?.body?.cancel(); } catch { /* already locked or closed */ }
+      }
+      try { await file.close(); }
+      finally { if (!complete) await unlink(destination).catch(() => {}); }
+    }
+  }
+  // Optional ?version= fallback when the scene report advertised availability without a pre-known digest.
   let complete = false;
   let response;
+  let file;
+  let destination;
   const controller = new AbortController();
   let idleTimer;
   const armIdle = () => {
@@ -377,44 +724,54 @@ export async function downloadScene(client, input) {
     idleTimer.unref?.();
   };
   try {
-    // A progressing archive may take longer than the JSON request deadline.
     armIdle();
-    response = await client.request(`${route(scene_id)}/${checkpoint ? 'checkpoint-download' : 'download'}?version=${encodeURIComponent(version)}`, { raw: true, timeoutMs: null, signal: controller.signal });
-    // The API streams the accepted archive; it never requires credentialed redirects.
-    if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('Scene download did not return an archive.');
-    if (response.headers.get('etag') !== `"${version}"`) throw new Error('Scene archive ETag does not match the requested delivery version.');
+    response = await client.request(`${route(scene_id)}/${spec.endpoint}`, { raw: true, timeoutMs: null, signal: controller.signal });
+    if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error(spec.notBinaryMessage);
+    const resolvedVersion = parseQuotedDigestEtag(response.headers.get('etag'));
+    if (!resolvedVersion) throw new Error(spec.etagMessage);
     const lengthHeader = response.headers.get('content-length');
     const expectedBytes = Number(lengthHeader);
-    if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error('Scene archive Content-Length is missing or invalid.');
+    if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error(spec.lengthMessage);
+    const stem = `${scene_id}-${spec.stemKind}-${resolvedVersion.slice(7, 19)}`;
+    destination = path.join(directory, `${stem}${spec.ext}`);
+    const receiptPath = path.join(directory, `${stem}-receipt.json`);
+    const loaded = await loadReceipt(receiptPath);
+    const cached = await tryReuseCachedBinary({ scene_id, version: resolvedVersion, destination, receiptPath, loaded, client, spec, kind, confirmWithReport: false });
+    if (cached) return cached;
+    await assertMissing(destination);
+    if (loaded.exists) await unlink(receiptPath);
+    await mkdir(directory, { recursive: true });
+    await assertResolvedDirectory(directory);
+    file = await open(destination, 'wx', 0o600);
     const hash = createHash('sha256');
     let bytes = 0;
     let signature = Buffer.alloc(0);
     for await (const chunk of response.body) {
       armIdle();
       bytes += chunk.byteLength;
-      if (bytes > expectedBytes) throw new Error('Scene archive byte count exceeds Content-Length.');
-      if (signature.length < 4) signature = Buffer.concat([signature, Buffer.from(chunk.subarray(0, 4 - signature.length))]);
+      if (bytes > expectedBytes) throw new Error(spec.exceedsLengthMessage);
+      if (signature.length < spec.magicBytes) signature = Buffer.concat([signature, Buffer.from(chunk.subarray(0, spec.magicBytes - signature.length))]);
       hash.update(chunk);
       await file.writeFile(chunk);
     }
-    if (!['504b0304', '504b0506', '504b0708'].includes(signature.toString('hex'))) throw new Error('Downloaded scene is not a ZIP archive.');
-    if (bytes !== expectedBytes) throw new Error('Scene archive byte count does not match Content-Length.');
+    if (!spec.hasValidMagic(signature)) throw new Error(spec.magicError);
+    if (bytes !== expectedBytes) throw new Error(spec.lengthMismatchMessage);
     const sha256 = hash.digest('hex');
-    if (`sha256:${sha256}` !== version) throw new Error('Scene archive SHA-256 does not match the requested delivery version.');
+    if (`sha256:${sha256}` !== resolvedVersion) throw new Error(spec.digestMessage);
     await file.sync();
-    const receipt = { scene_id, version, file: destination, sha256, bytes, downloaded_at: new Date().toISOString(), api_origin: client.base.origin, validation: 'not_inspected', simulator_acceptance: 'not_tested' };
+    const receipt = { scene_id, version: resolvedVersion, file: destination, sha256, bytes, downloaded_at: new Date().toISOString(), api_origin: client.base.origin, validation: 'not_inspected', simulator_acceptance: 'not_tested' };
     await writeFile(receiptPath, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     complete = true;
-    return publishedReceipt(receipt, { receipt_file: receiptPath, cached: false, ...(checkpoint ? { package_kind: 'checkpoint' } : {}) });
+    return publishedReceipt(receipt, { receipt_file: receiptPath, cached: false, ...spec.extras });
   } finally {
     clearTimeout(idleTimer);
     if (!complete) {
       controller.abort();
-      // Header failures leave a response that was never iterated. Cancel it as
-      // well as aborting fetch; an already-locked/closed stream may reject.
       try { await response?.body?.cancel(); } catch { /* already locked or closed */ }
     }
-    try { await file.close(); }
-    finally { if (!complete) await unlink(destination).catch(() => {}); }
+    if (file) {
+      try { await file.close(); }
+      finally { if (!complete && destination) await unlink(destination).catch(() => {}); }
+    }
   }
 }
