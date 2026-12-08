@@ -5,7 +5,7 @@ import { mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises
 import path from 'node:path';
 import { z } from 'zod';
 import { createRoute, modeFields, validateMode } from './create-modes.js';
-import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene } from './scenes.js';
+import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene, downloadDraftViews } from './scenes.js';
 import { createAuto, automaticCreateInput } from './auto-create.js';
 import { progressUpload } from './upload-progress.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
@@ -590,6 +590,7 @@ export class PalatialClient {
   /** @deprecated Use messageScene with confirmSpend. */
   retrySceneStart(input) { return retrySceneStart(this, input); }
   downloadScene(input) { return downloadScene(this, input); }
+  downloadDraftViews(input) { return downloadDraftViews(this, input); }
 
   async doctor() {
     const workspaces = await this.request('workspaces');

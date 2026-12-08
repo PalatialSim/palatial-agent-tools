@@ -33,8 +33,8 @@ palatial-agent status --asset-id ID       Check an existing asset
 palatial-agent download --asset-id ID --output-dir ./assets  Export READY ZIP (no charge; needs a positive balance for a first export)
 palatial-agent download --asset-id ID --output-dir ./assets --allow-failed-export  Export a failed asset after confirmation
 palatial-agent cancel --asset-id ID       Cancel an existing asset
-palatial-agent scene-create --request scene.json  Start a scene (paid; the request needs confirm_spend: true)
-palatial-agent scene-get --scene-id ID    Read a scene, including next_message
+palatial-agent scene-create --request scene.json  Start a scene (paid; returns 202 preparing/uploading; request needs confirm_spend: true)
+palatial-agent scene-get --scene-id ID    Read a scene (status, phase, progress, step, timestamps, next_message)
 palatial-agent scene-message --scene-id ID --text "..." [--request-id UUID] [--confirm-spend]
                                           [--expected-head sha256:...] [--regenerate-object ID ...]
                                           Message a scene (see next_message from scene-get):
@@ -44,7 +44,8 @@ palatial-agent scene-message --scene-id ID --text "..." [--request-id UUID] [--c
                                           --regenerate-object are new paid work and need
                                           --confirm-spend
 palatial-agent scene-stop --scene-id ID   Stop a scene (free; completed work stays charged)
-palatial-agent scene-download --scene-id ID --output-dir ./scenes [--scene-version sha256:...] [--checkpoint]
+palatial-agent scene-download --scene-id ID --output-dir ./scenes [--scene-version sha256:...] [--checkpoint | --viewer | --draft-views]
+palatial-agent scene-draft-views --scene-id ID --output-dir ./views [--scene-version sha256:...]
 
 All command results are JSON, except guide, which prints Markdown. API keys
 are read from PALATIAL_API_KEY or the local credentials file; never include keys in chat, command arguments, or git.
@@ -95,7 +96,16 @@ async function sceneCommand(client, command, values) {
     });
   }
   if (!values['output-dir']) throw new Error('Provide --output-dir.');
-  return client.downloadScene({ scene_id: sceneId, output_dir: values['output-dir'], ...(values['scene-version'] ? { version: values['scene-version'] } : {}), ...(values.checkpoint ? { checkpoint: true } : {}) });
+  if (command === 'scene-draft-views') {
+    return client.downloadDraftViews({ scene_id: sceneId, output_dir: values['output-dir'], ...(values['scene-version'] ? { version: values['scene-version'] } : {}) });
+  }
+  return client.downloadScene({
+    scene_id: sceneId, output_dir: values['output-dir'],
+    ...(values['scene-version'] ? { version: values['scene-version'] } : {}),
+    ...(values.checkpoint ? { checkpoint: true } : {}),
+    ...(values.viewer ? { viewer: true } : {}),
+    ...(values['draft-views'] ? { draft_views: true } : {})
+  });
 }
 
 async function main() {
@@ -103,7 +113,7 @@ async function main() {
     client: { type: 'string' }, 'dry-run': { type: 'boolean' }, request: { type: 'string' },
     'asset-id': { type: 'string' }, 'scene-id': { type: 'string' }, text: { type: 'string' }, 'request-id': { type: 'string' },
     'confirm-spend': { type: 'boolean' }, 'expected-head': { type: 'string' }, 'regenerate-object': { type: 'string', multiple: true }, 'scene-version': { type: 'string' },
-    'output-dir': { type: 'string' }, checkpoint: { type: 'boolean' }, 'allow-failed-export': { type: 'boolean' }, apply: { type: 'boolean' }, topic: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' }
+    'output-dir': { type: 'string' }, checkpoint: { type: 'boolean' }, viewer: { type: 'boolean' }, 'draft-views': { type: 'boolean' }, 'allow-failed-export': { type: 'boolean' }, apply: { type: 'boolean' }, topic: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' }
   } });
   const command = positionals[0];
   if (values.version) { console.log(VERSION); return; }
@@ -142,7 +152,7 @@ async function main() {
     await deleteApiKey();
     return { saved_key_deleted: true, message: 'Also unset PALATIAL_API_KEY if configured. Deleting the local copy does not revoke the key in Palatial.' };
   }
-  const sceneCommands = ['scene-create', 'scene-get', 'scene-message', 'scene-stop', 'scene-download'];
+  const sceneCommands = ['scene-create', 'scene-get', 'scene-message', 'scene-stop', 'scene-download', 'scene-draft-views'];
   if (![...sceneCommands, 'doctor', 'create', 'reprocess', 'status', 'download', 'cancel'].includes(command)) throw new Error('Unknown command. Run palatial-agent --help.');
   const client = new PalatialClient({ apiKey: await getApiKey(), baseUrl: process.env.PALATIAL_API_URL || DEFAULT_API_URL });
   if (sceneCommands.includes(command)) return sceneCommand(client, command, values);
