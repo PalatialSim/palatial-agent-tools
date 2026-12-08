@@ -15,21 +15,30 @@ the authorized Dev external API origin before starting the MCP server.
 | Read | `palatial_get_scene` | `scene-get --scene-id ID` | `getScene(sceneId)` |
 | Message | `palatial_message_scene` | `scene-message --scene-id ID --text ...` | `messageScene(sceneId, { text, requestId?, confirmSpend?, expectedHead?, regenerateObjects? })` |
 | Stop | `palatial_stop_scene` | `scene-stop --scene-id ID` | `cancelScene(sceneId)` |
-| Download | `palatial_download_scene` | `scene-download --scene-id ID --output-dir DIR [--checkpoint]` | `downloadScene(input)` |
+| Download | `palatial_download_scene` | `scene-download --scene-id ID --output-dir DIR [--checkpoint \| --viewer \| --draft-views]` | `downloadScene(input)` / `downloadDraftViews(input)` |
 
-Downloads default to the accepted simulator export. Set `checkpoint: true` in the SDK or MCP input, or pass `--checkpoint` in the CLI, for the current `checkpoint_download.version`. The client verifies the current report and streams the fixed same-origin checkpoint route. A checkpoint is a viewing/editing delivery with simulator readiness unverified.
+Downloads default to the accepted simulator export ZIP (`kind: "simulator"`). Set `checkpoint: true` / `kind: "checkpoint"` (`--checkpoint`) for the current viewing/editing checkpoint ZIP (`checkpoint_download.version`), `viewer: true` / `kind: "viewer"` (`--viewer`) for the delivered `scene.glb` viewer model (`viewer_download.version`), or `draft_views: true` / `kind: "draft_views"` (`--draft-views` or `scene-draft-views`) to download customer-safe `latest_draft.views[]` preview PNGs into `output_dir`. The client always uses fixed same-origin routes and verifies `ETag`, `Content-Length`, file signature and SHA-256. A checkpoint is an in-progress viewing/editing package rather than the final simulator export.
 
-1. **Start** creates and starts a scene with one API request. Supply a stable
-   UUID `request_id`, authorized `workspace`, instructions and
-   `confirm_spend: true` after obtaining authorization for director and object
-   charges. Use `source_paths` for named local files or `sources` containing
-   `{filename, media_type, url}` for photos, videos, floor plans, measurement/photometric files, or 3D scans/point clouds/splats on public HTTPS hostnames. No credentials, fragments, IP addresses, or loopback, link-local, or metadata hosts.
-   Set `auto_continue: true` to continue checkpoints and continuation questions
-   automatically using the original instructions. The default is false.
-2. **Read** returns status, progress, object inventory, cumulative cost, the
-   pending question, comparison images, available package links and
-   `next_message`. Unknown or unsettled cost stays unknown. Poll this same
-   scene ID; reading never changes or charges a scene.
+1. **Start** creates and starts a scene with one API request (`202 Accepted`),
+   returning `status: "preparing"` (or `"uploading"` while large sources upload)
+   immediately. Supply a stable UUID `request_id`, authorized `workspace`,
+   instructions and `confirm_spend: true` after obtaining authorization for
+   director and object charges. Use `source_paths` for named local files or
+   `sources` containing `{filename, media_type, url}` for photos, videos, floor
+   plans, measurement/photometric files, or 3D scans/point clouds/splats on
+   public HTTPS hostnames. No credentials, fragments, IP addresses, or loopback,
+   link-local, or metadata hosts. Set `auto_continue: true` to continue
+   checkpoints and continuation questions automatically using the original
+   instructions. The default is false.
+2. **Read** returns customer-safe `status`, `phase`, `progress` (`0`–`100`),
+   `step` (`references`, `planning`, `objects`, `assembly`, `review`,
+   `delivery`), lifecycle timestamps (`created_at`, `updated_at`,
+   `completed_at`), object inventory (`objects[].state` and `placement`),
+   cumulative cost, the pending question, `latest_draft` preview views,
+   available `download` / `viewer_download` / `checkpoint_download` links (with
+   `checkpoint_download.captured_at`), and `next_message`. Unknown or unsettled
+   cost stays unknown. Poll this same scene ID; reading never changes or charges
+   a scene.
 3. **Message** sends one message; the server decides what it does from the
    scene's state (see below).
 4. **Stop** stops the director and object builds idempotently. It is free;
@@ -55,8 +64,7 @@ Read `next_message` from the scene before sending one:
   "regenerable_objects": ["chair-2"],
   "expected_head": "sha256:...",
   "question": null,
-  "reason": null,
-  "price_basis": "new_work_actual_cost"
+  "reason": null
 }
 ```
 
@@ -86,10 +94,8 @@ nothing.
   built objects; new planning settles at actual cost when the run ends, new
   object builds charge as their steps complete, there is no up-front quote,
   and the workspace needs a positive balance.
-- `price_basis` is `none` (relay), `within_original_authorization` (answer,
-  resume) or `new_work_actual_cost` (continue, retry_start). A relay that
-  wakes a waiting director bills that director turn under the run's original
-  limits.
+- A relay that wakes a waiting director bills that director turn under the run's
+  original limits.
 - A change request on a delivered scene continues the whole scene; the
   Dashboard's priced object edits are not part of the public API.
 - `text` is 1-4000 characters.
@@ -104,7 +110,7 @@ nothing.
   `action`, `expected_head`, `instruction_applied`, `guidance_status`
   (`relayed`, `stored`, `not_running`, `unsupported`, `limit`, `stopped` or
   `unavailable` for text passed to the director, else null),
-  `regenerate_objects`, `price_basis`, `replayed` and `at`. Each message also
+  `regenerate_objects`, `replayed` and `at`. Each message also
   appears in the Dashboard scene conversation.
 - `next_message.reason` for `none` is one of `not_started`, `stopping`,
   `automatic_continuation`, `spending_limit`, `scene_edit_running`,
@@ -215,7 +221,10 @@ and SHA-256. A downloaded package does not prove simulator acceptance.
 
 The public API uses `POST workspaces/:workspaceId/scene-generations/start`,
 `GET scene-generations/:sceneId`, `POST scene-generations/:sceneId/messages`,
-`POST scene-generations/:sceneId/stop` and `GET scene-generations/:sceneId/download`.
+`POST scene-generations/:sceneId/stop`, `GET scene-generations/:sceneId/download`,
+`GET scene-generations/:sceneId/checkpoint-download`,
+`GET scene-generations/:sceneId/viewer-download`, and
+`GET scene-generations/:sceneId/draft-views/file`.
 API JSON spells the MCP option `auto_continue` as `autoContinue`. The older
 `answer`, `recover`, `continue`, `objects/:objectId/regenerate` and
 `retry-start` routes are deprecated aliases of `messages`. All endpoints share
