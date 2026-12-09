@@ -95,3 +95,113 @@ test('CLI scene-message reports a refusal with its code, next_message and reques
   assert.deepEqual(error.next_message, nextMessage);
   assert.equal(error.request_id, requestId);
 });
+
+test('CLI viewer mode downloads scene.glb via /viewer-download and draft-views downloads latest_draft PNGs', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'palatial-cli-viewer-drafts-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const observedPath = path.join(dir, 'observed.txt');
+  const mockPath = path.join(dir, 'fetch.mjs');
+  const glb = Buffer.from('676c5446020000001000000000000000', 'hex');
+  const glbVersion = `sha256:${createHash('sha256').update(glb).digest('hex')}`;
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const pngVersion = `sha256:${createHash('sha256').update(png).digest('hex')}`;
+  const pubVersion = `sha256:${createHash('sha256').update('pub-cli-1').digest('hex')}`;
+  const sceneId = 'abcdef0123456789abcdef01';
+  await writeFile(mockPath, `import { appendFile } from 'node:fs/promises';
+    globalThis.fetch = async url => {
+      const parsed = new URL(url);
+      await appendFile(process.env.TEST_OBSERVATION, String(parsed) + '\\n');
+      if (parsed.pathname.endsWith('/viewer-download')) {
+        return new Response(Buffer.from(${JSON.stringify(glb.toString('hex'))}, 'hex'), {
+          headers: { 'content-type': 'model/gltf-binary', etag: ${JSON.stringify(`"${glbVersion}"`)}, 'content-length': '${glb.length}' }
+        });
+      }
+      if (parsed.pathname.endsWith('/draft-views/file')) {
+        return new Response(Buffer.from(${JSON.stringify(png.toString('hex'))}, 'hex'), {
+          headers: { 'content-type': 'image/png', etag: ${JSON.stringify(`"${pngVersion}"`)}, 'content-length': '${png.length}' }
+        });
+      }
+      return new Response(JSON.stringify({
+        scene_id: ${JSON.stringify(sceneId)},
+        status: 'delivered',
+        phase: 'delivered',
+        progress: 100,
+        step: 'delivery',
+        created_at: '2026-12-07T10:00:00.000Z',
+        updated_at: '2026-12-07T11:46:00.000Z',
+        completed_at: '2026-12-07T11:46:00.000Z',
+        viewer_download: { version: ${JSON.stringify(glbVersion)}, size: ${glb.length}, media_type: 'model/gltf-binary' },
+        latest_draft: {
+          version: ${JSON.stringify(pubVersion)},
+          observed_at: '2026-12-07T11:45:44.000Z',
+          views: [{ id: 'overview', name: 'Overview', image: { version: ${JSON.stringify(pngVersion)}, size: ${png.length}, media_type: 'image/png' } }]
+        }
+      }), { headers: { 'content-type': 'application/json' } });
+    };`);
+  const env = { PATH: process.env.PATH, PALATIAL_API_KEY: 'fixture-key', PALATIAL_API_URL: 'https://api.example.test/api/v1/external/', TEST_OBSERVATION: observedPath };
+  const cliPath = fileURLToPath(new URL('../bin/palatial-agent.js', import.meta.url));
+
+  const viewerOut = JSON.parse(execFileSync(process.execPath, ['--import', pathToFileURL(mockPath).href,
+    cliPath, 'scene-download', '--scene-id', sceneId, '--output-dir', path.join(dir, 'viewer'), '--viewer'], { encoding: 'utf8', env }));
+  assert.equal(viewerOut.package_kind, 'viewer');
+  assert.equal(viewerOut.media_type, 'model/gltf-binary');
+  assert.equal(viewerOut.version, glbVersion);
+  assert.ok(viewerOut.file.endsWith('.glb'));
+
+  const draftOut = JSON.parse(execFileSync(process.execPath, ['--import', pathToFileURL(mockPath).href,
+    cliPath, 'scene-download', '--scene-id', sceneId, '--output-dir', path.join(dir, 'drafts'), '--draft-views'], { encoding: 'utf8', env }));
+  assert.equal(draftOut.package_kind, 'draft_views');
+  assert.equal(draftOut.version, pubVersion);
+  assert.equal(draftOut.count, 1);
+  assert.ok(draftOut.views[0].file.endsWith('.png'));
+
+  const draftAliasOut = JSON.parse(execFileSync(process.execPath, ['--import', pathToFileURL(mockPath).href,
+    cliPath, 'scene-draft-views', '--scene-id', sceneId, '--output-dir', path.join(dir, 'drafts')], { encoding: 'utf8', env }));
+  assert.equal(draftAliasOut.cached, true);
+  assert.equal(draftAliasOut.count, 1);
+
+  const getOut = JSON.parse(execFileSync(process.execPath, ['--import', pathToFileURL(mockPath).href,
+    cliPath, 'scene-get', '--scene-id', sceneId], { encoding: 'utf8', env }));
+  assert.equal(getOut.progress, 100);
+  assert.equal(getOut.step, 'delivery');
+  assert.equal(getOut.created_at, '2026-12-07T10:00:00.000Z');
+  assert.equal(getOut.completed_at, '2026-12-07T11:46:00.000Z');
+
+  // Conflicting flags are rejected cleanly without network calls.
+  const conflict = spawnSync(process.execPath, ['--import', pathToFileURL(mockPath).href,
+    cliPath, 'scene-download', '--scene-id', sceneId, '--output-dir', path.join(dir, 'bad'), '--checkpoint', '--viewer'], { encoding: 'utf8', env });
+  assert.equal(conflict.status, 1);
+  assert.match(JSON.parse(conflict.stderr).error, /at most one/);
+});
+
+test('CLI scene-create accepts 202 Accepted preparing responses cleanly', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'palatial-cli-start-202-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const requestPath = path.join(dir, 'scene.json');
+  const mockPath = path.join(dir, 'fetch.mjs');
+  const sceneId = 'abcdef0123456789abcdef01';
+  await writeFile(requestPath, JSON.stringify({
+    workspace: '0123456789abcdef01234567',
+    request_id: '43292215-7330-489c-83b5-324c3b337e9a',
+    description: 'Reconstruct this lab.',
+    confirm_spend: true
+  }));
+  await writeFile(mockPath, `globalThis.fetch = async () => new Response(JSON.stringify({
+    scene_id: ${JSON.stringify(sceneId)},
+    status: 'preparing',
+    phase: 'preparing',
+    progress: 0,
+    step: null,
+    created_at: '2026-12-07T10:00:00.000Z',
+    updated_at: '2026-12-07T10:00:00.000Z',
+    completed_at: null,
+    uploads: []
+  }), { status: 202, headers: { 'content-type': 'application/json' } });`);
+  const result = JSON.parse(execFileSync(process.execPath, ['--import', pathToFileURL(mockPath).href,
+    fileURLToPath(new URL('../bin/palatial-agent.js', import.meta.url)), 'scene-create', '--request', requestPath],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, PALATIAL_API_KEY: 'fixture-key', PALATIAL_API_URL: 'https://api.example.test/api/v1/external/' } }));
+  assert.equal(result.scene_id, sceneId);
+  assert.equal(result.status, 'preparing');
+  assert.equal(result.progress, 0);
+  assert.equal(result.completed_at, null);
+});

@@ -6,6 +6,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { createServer } from '../src/mcp.js';
 import { PalatialClient, PalatialApiError } from '../src/client.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -258,4 +259,93 @@ test('a caller request_id survives a lost result: the next call with it returns 
   assert.equal(generated.structuredContent.code, 'AGENT_TURN_OUTCOME_UNKNOWN');
   assert.equal(generated.structuredContent.request_id, posts.at(-1).requestId);
   assert.equal(posts.length, 6);
+});
+
+test('MCP palatial_create_scene handles 202 preparing, palatial_get_scene preserves progress/step/timestamps, and palatial_download_scene supports viewer and draft_views', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'palatial-mcp-scene-downloads-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const sceneId = 'abcdef0123456789abcdef01';
+  const workspace = '0123456789abcdef01234567';
+  const requestId = '43292215-7330-489c-83b5-324c3b337e9a';
+  const glb = Buffer.from('676c5446020000001000000000000000', 'hex');
+  const glbVersion = `sha256:${createHash('sha256').update(glb).digest('hex')}`;
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const pngVersion = `sha256:${createHash('sha256').update(png).digest('hex')}`;
+  const pubVersion = `sha256:${createHash('sha256').update('mcp-draft-1').digest('hex')}`;
+
+  const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', fetchImpl: async url => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/start')) {
+      return new Response(JSON.stringify({
+        scene_id: sceneId, status: 'preparing', phase: 'preparing', progress: 0, step: null,
+        created_at: '2026-12-07T10:00:00.000Z', updated_at: '2026-12-07T10:00:00.000Z', completed_at: null, uploads: []
+      }), { status: 202, headers: { 'content-type': 'application/json' } });
+    }
+    if (parsed.pathname.endsWith('/viewer-download')) {
+      return new Response(glb, { headers: { 'content-type': 'model/gltf-binary', etag: `"${glbVersion}"`, 'content-length': String(glb.length) } });
+    }
+    if (parsed.pathname.endsWith('/draft-views/file')) {
+      return new Response(png, { headers: { 'content-type': 'image/png', etag: `"${pngVersion}"`, 'content-length': String(png.length) } });
+    }
+    return Response.json({
+      scene_id: sceneId,
+      status: 'delivered',
+      phase: 'delivered',
+      progress: 100,
+      step: 'delivery',
+      created_at: '2026-12-07T10:00:00.000Z',
+      updated_at: '2026-12-07T11:46:00.000Z',
+      completed_at: '2026-12-07T11:46:00.000Z',
+      viewer_download: { version: glbVersion, size: glb.length, media_type: 'model/gltf-binary' },
+      latest_draft: {
+        version: pubVersion,
+        observed_at: '2026-12-07T11:45:44.000Z',
+        views: [{ id: 'overview', name: 'Overview', image: { version: pngVersion, size: png.length, media_type: 'image/png' } }]
+      }
+    });
+  } });
+
+  const client = await connect(t, async () => native);
+  const tools = (await client.listTools()).tools;
+  const dlTool = tools.find(tool => tool.name === 'palatial_download_scene');
+  assert.ok(dlTool.inputSchema.properties.viewer);
+  assert.ok(dlTool.inputSchema.properties.draft_views);
+  assert.ok(dlTool.inputSchema.properties.kind);
+
+  const started = await client.callTool({
+    name: 'palatial_create_scene',
+    arguments: { workspace, request_id: requestId, description: 'Reconstruct this lab.', confirm_spend: true }
+  });
+  assert.equal(started.isError, undefined);
+  assert.equal(started.structuredContent.status, 'preparing');
+  assert.equal(started.structuredContent.progress, 0);
+
+  const read = await client.callTool({ name: 'palatial_get_scene', arguments: { scene_id: sceneId } });
+  assert.equal(read.isError, undefined);
+  assert.equal(read.structuredContent.progress, 100);
+  assert.equal(read.structuredContent.step, 'delivery');
+  assert.equal(read.structuredContent.completed_at, '2026-12-07T11:46:00.000Z');
+
+  const viewerRes = await client.callTool({
+    name: 'palatial_download_scene',
+    arguments: { scene_id: sceneId, output_dir: path.join(dir, 'viewer'), viewer: true }
+  });
+  assert.equal(viewerRes.isError, undefined);
+  assert.equal(viewerRes.structuredContent.package_kind, 'viewer');
+  assert.equal(viewerRes.structuredContent.media_type, 'model/gltf-binary');
+  assert.equal(viewerRes.structuredContent.version, glbVersion);
+
+  const draftsRes = await client.callTool({
+    name: 'palatial_download_scene',
+    arguments: { scene_id: sceneId, output_dir: path.join(dir, 'drafts'), kind: 'draft_views' }
+  });
+  assert.equal(draftsRes.isError, undefined);
+  assert.equal(draftsRes.structuredContent.package_kind, 'draft_views');
+  assert.equal(draftsRes.structuredContent.count, 1);
+
+  const conflict = await client.callTool({
+    name: 'palatial_download_scene',
+    arguments: { scene_id: sceneId, output_dir: path.join(dir, 'bad'), viewer: true, draft_views: true }
+  });
+  assert.equal(conflict.isError, true);
 });

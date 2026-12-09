@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.20
+
+- **Scene generation downloads & API parity:**
+  - Support downloading delivered `scene.glb` viewer models (`viewer: true` / `kind: "viewer"` / `--viewer` via `/viewer-download`) and saved draft preview PNGs (`draft_views: true` / `kind: "draft_views"` / `--draft-views` / `scene-draft-views` via `/draft-views/file`).
+  - Support optional `version` (`--scene-version`) on scene downloads (defaulting to the active server version while still verifying `ETag`, `Content-Length`, file signature, and SHA-256).
+  - Document and handle asynchronous `202 Accepted` scene starts (`status: "preparing"` or `"uploading"`), customer-safe `progress` (`0`–`100`), `step`, lifecycle timestamps (`created_at`, `updated_at`, `completed_at`), `objects[].state`/`placement`, and `checkpoint_download.captured_at`.
+
 ## 0.1.19
 
 - **Native Agent turns & file transport:**
