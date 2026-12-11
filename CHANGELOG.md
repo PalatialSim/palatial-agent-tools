@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21
+
+- Start a scene with its recording time map: `palatial_create_scene` and the scene CLI accept the recording prep tool's `inputs-manifest.json` (exactly that name, `application/json`, at most 32 MiB) through `source_paths` or `sources`. Any other JSON file is still refused.
+
 ## 0.1.20
 
 - **Scene generation downloads & API parity:**

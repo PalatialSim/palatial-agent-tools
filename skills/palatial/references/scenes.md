@@ -24,7 +24,10 @@ Downloads default to the accepted simulator export ZIP (`kind: "simulator"`). Se
    instructions and `confirm_spend: true` after obtaining authorization for
    director and object charges. Use `source_paths` for named local files or
    `sources` containing `{filename, media_type, url}` for photos, videos, floor
-   plans (PDF), or 3D scans/point clouds/splats on public HTTPS hostnames. No
+   plans (PDF), or 3D scans/point clouds/splats on public HTTPS hostnames. A
+   recording time map named exactly `inputs-manifest.json` (`application/json`,
+   at most 32 MiB) may be included at start; it is packed unchanged into the
+   simulation bundle and is never used as visual evidence. No
    credentials, fragments, IP addresses, or loopback, link-local, or metadata
    hosts. Set `auto_continue: true` to continue checkpoints and continuation
    questions automatically using the original instructions. The default is

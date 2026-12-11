@@ -753,3 +753,40 @@ test('scrubbed External Scene API responses with progress, step, timestamps and 
   assert.equal(glbRes.package_kind, 'viewer');
   assert.equal(chkRes.package_kind, 'checkpoint');
 });
+
+test('a scene starts with its recording time map only under its exact name and within 32 MiB', async t => {
+  const directory = await temporary(t);
+  const map = path.join(directory, 'inputs-manifest.json');
+  const video = path.join(directory, 'wrist.mp4');
+  await writeFile(map, '{"schema":"palatial-scene-agent-inputs-v1"}');
+  await writeFile(video, 'video');
+  const seen = [];
+  const client = api(async (_url, options) => {
+    seen.push(JSON.parse(options.body));
+    return response({ scene_id: sceneId, status: 'running' });
+  });
+  await client.createScene({ ...input, source_paths: [video, map] });
+  assert.deepEqual(
+    seen[0].sources.map(({ filename, media_type }) => [filename, media_type]),
+    [['wrist.mp4', 'video/mp4'], ['inputs-manifest.json', 'application/json']]
+  );
+
+  const url = (filename, media_type) => createSceneSchema.safeParse({
+    ...input, sources: [{ filename, media_type, url: `https://example.com/${filename}` }]
+  }).success;
+  assert.equal(url('inputs-manifest.json', 'application/json'), true);
+  assert.equal(url('measurements.json', 'application/json'), false);
+  assert.equal(url('inputs-manifest.json', 'image/png'), false);
+  for (const name of ['foo.json', 'poses.csv', 'readings.TSV']) assert.equal(url(name, 'application/octet-stream'), false);
+  assert.equal(url('inputs-manifest.json', 'application/octet-stream'), false);
+
+  let requests = 0;
+  const refuse = api(async () => { requests++; return response({ scene_id: sceneId }); });
+  const renamed = path.join(directory, 'Inputs-Manifest.json');
+  await writeFile(renamed, '{}');
+  await assert.rejects(refuse.createScene({ ...input, source_paths: [renamed] }), /inputs-manifest\.json/);
+  const large = path.join(await temporary(t), 'inputs-manifest.json');
+  await writeFile(large, Buffer.alloc(32 * 1024 ** 2 + 1, 0x20));
+  await assert.rejects(refuse.createScene({ ...input, source_paths: [large] }), /at most 32 MiB/);
+  assert.equal(requests, 0);
+});
