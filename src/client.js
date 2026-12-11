@@ -126,7 +126,7 @@ const flatCreateSchema = z.object({
   create_articulation: z.boolean().describe('All sources: create joints for moving parts such as doors or wheels.').optional(),
   enable_parts_segmentation: z.boolean().describe('All sources: split into rigid parts; false for one rigid mesh, true for separate parts.').optional(),
   run_simulation: z.boolean().describe('All sources: request physics validation.').optional(),
-  body_type: z.enum(['rigid_bodies', 'soft_bodies', 'mixed_bodies']).describe('All sources: what the object is made to behave like. rigid_bodies is a solid object, soft_bodies deforms (cloth, garments, cable), mixed_bodies has both. Soft bodies simulate in Newton, so include newton in engine.').optional(),
+  body_type: z.enum(['rigid_bodies', 'soft_bodies', 'mixed_bodies']).describe('All sources: what the object is made to behave like. rigid_bodies is a solid object, soft_bodies deforms (cloth, garments, cable), mixed_bodies has both. Only Mad Max builds soft or mixed bodies: request shape_model=parametric with effort=mad_max and describe the physics in description; other routes refuse them.').optional(),
   newton_solver: z.enum(['mujoco', 'style3D', 'vbd']).describe('All sources: Newton solver. Soft bodies accept only vbd; rigid bodies accept mujoco or style3D. Read only when engine includes newton.').optional(),
   repair_mesh: z.boolean().describe('All sources: close holes and fix bad geometry after generation.').optional(),
   replace_glass: z.boolean().describe('All sources: rebuild transparent or translucent parts as real glass. Set it for clear plastic, acrylic, resin, crystal, and lenses, not only for glass.').optional(),
