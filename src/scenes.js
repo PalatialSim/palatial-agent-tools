@@ -51,13 +51,20 @@ const sourceTypes = {
   '.laz': 'application/x-laszip',
   '.e57': 'application/x-e57'
 };
-const startSourceMediaTypes = [...new Set(Object.values(sourceTypes)), 'application/octet-stream'];
+// The recording prep tool's time map: admitted under exactly this name, at scene start, up to 32 MiB.
+// The scene service keeps it beside the evidence and packs it into the simulation bundle unchanged.
+export const RECORDING_TIME_MAP_FILENAME = 'inputs-manifest.json';
+const RECORDING_TIME_MAP_MEDIA_TYPE = 'application/json';
+const startSourceMediaTypes = [...new Set(Object.values(sourceTypes)), RECORDING_TIME_MAP_MEDIA_TYPE, 'application/octet-stream'];
+const sourceMediaType = filename => path.basename(filename) === RECORDING_TIME_MAP_FILENAME
+  ? RECORDING_TIME_MAP_MEDIA_TYPE
+  : sourceTypes[path.extname(filename).toLowerCase()];
 
 export const legacyCreateSceneSchema = z.object({
   workspace: sceneIdSchema.describe('Workspace ID authorized by the configured API key.'),
   request_id: z.string().uuid().describe('Stable UUID for this scene. Preserve it across uncertain outcomes; do not generate a replacement UUID to retry.'),
   description: z.string().trim().min(1).max(4000).describe('Scene reconstruction instructions, dimensions and intended use, up to 4000 characters.'),
-  source_paths: z.array(z.string().min(1)).max(32).describe('Local scene sources: photos (PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG), videos (MP4, MOV, MKV, WebM, INSV), documents (PDF), or 3D scans, point clouds and splats (PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ, E57); at most 32 combined sources, each at most 1 GB (1,000,000,000 bytes). Only these named files are uploaded.').optional(),
+  source_paths: z.array(z.string().min(1)).max(32).describe('Local scene sources: photos (PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG), videos (MP4, MOV, MKV, WebM, INSV), documents (PDF), or 3D scans, point clouds and splats (PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ, E57), and optionally the recording time map named exactly inputs-manifest.json (at most 32 MiB); at most 32 combined sources, each at most 1 GB (1,000,000,000 bytes). Only these named files are uploaded.').optional(),
   sources: z.array(sceneSourceSchema).max(32).describe('Previously uploaded source descriptors owned by this scene, for resuming a draft. External URLs are not accepted.').optional(),
   floor_plan: z.string().min(1).max(128).describe('Exact filename of the source that serves as the floor plan.').optional(),
   confirm_spend: z.literal(true).describe('Explicit user authorization to incur director and object charges. Obtain authorization before calling. Sent to the server, which accepts only true.'),
@@ -76,9 +83,11 @@ const startSourceSchema = z.object({
   filename: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
   media_type: z.enum(startSourceMediaTypes),
   url: startSourceUrl
-}).strict();
+}).strict().refine(source => (source.media_type === RECORDING_TIME_MAP_MEDIA_TYPE) === (source.filename === RECORDING_TIME_MAP_FILENAME), {
+  path: ['media_type'], message: `application/json is only for the recording time map, named exactly ${RECORDING_TIME_MAP_FILENAME}.`
+});
 export const createSceneSchema = legacyCreateSceneSchema.safeExtend({
-  sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type (images, videos, PDF documents, or 3D scans, point clouds and splats). Previously uploaded descriptors are deprecated.').optional(),
+  sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type (images, videos, PDF documents, 3D scans, point clouds and splats, or the recording time map inputs-manifest.json as application/json). Previously uploaded descriptors are deprecated.').optional(),
   auto_continue: z.boolean().default(false).describe('Automatically continue checkpoints and continuation questions with the original instructions. Defaults to false.')
 });
 export const listScenesSchema = z.object({ workspace: sceneIdSchema, limit: z.number().int().min(1).max(100).optional(), before: sceneIdSchema.describe('Pagination cursor returned as next_cursor.').optional() }).strict();
@@ -128,8 +137,8 @@ const route = id => `scene-generations/${sceneIdSchema.parse(id)}`;
 
 async function inspectSource(filename) {
   assertLocalPath(filename);
-  const mediaType = sourceTypes[path.extname(filename).toLowerCase()];
-  if (!mediaType) throw new Error('Scene sources support PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG, MP4, MOV, MKV, WebM, INSV, PDF, PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ and E57.');
+  const mediaType = sourceMediaType(filename);
+  if (!mediaType) throw new Error(`Scene sources support PNG, JPEG, WebP, HEIC, HEIF, TIFF, DNG, MP4, MOV, MKV, WebM, INSV, PDF, PLY, SPLAT, SPZ, KSPLAT, NPY, PCD, LAS, LAZ and E57, plus the recording time map named exactly ${RECORDING_TIME_MAP_FILENAME}.`);
   let opened;
   try { opened = await openRegularFile(filename); }
   catch (error) {
@@ -140,6 +149,7 @@ async function inspectSource(filename) {
   try {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(path.basename(filename))) throw new Error('Scene source filename must be 1-128 characters, start with a letter or digit, and use only letters, digits, periods, underscores or hyphens.');
     if (opened.info.size < 1 || opened.info.size > 1_000_000_000) throw new Error('Scene source must be a nonempty file within the 1 GB (1,000,000,000 bytes) upload limit.');
+    if (mediaType === RECORDING_TIME_MAP_MEDIA_TYPE && opened.info.size > 32 * 1024 ** 2) throw new Error(`A recording time map (${RECORDING_TIME_MAP_FILENAME}) can be at most 32 MiB. Prepare it again from the recording, or start the scene without it.`);
     const sha256 = await digestHandle(opened.handle, opened.info.size);
     return { path: filename, filename: path.basename(filename), mediaType, bytes: opened.info.size, sha256, handle: opened.handle };
   } catch (error) {
