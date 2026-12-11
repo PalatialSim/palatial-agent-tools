@@ -1,8 +1,9 @@
 # palatial_create_asset parameters
 
 MCP create arguments and their refusal rules. Text/image requests require
-mode. The MCP builds rigid assets and omits shape_model, texture_model,
-body_type, auto_scale and replace_glass. The CLI/API client keeps older flat
+mode. The MCP omits shape_model, texture_model, body_type, auto_scale and
+replace_glass. Diffusion and Parametric Low build rigid assets; Mad Max also
+builds soft and mixed bodies when the description asks for them. The CLI/API client keeps older flat
 request files compatible. Defaults come from the API when omitted.
 
 Set as little as possible. The defaults are chosen to produce a usable asset,
@@ -38,6 +39,8 @@ snapshot; read changed pages before using affected settings.
   body type and mesh repair are unsupported settings.
 - **Mad Max and every video build:** omit `parameters` or send an empty object.
   Research decides the build settings. Mad Max takes exactly one engine.
+  It is the only route that builds soft bodies (cloth, towels, cable) and mixed
+  bodies (rigid parts carrying deformable ones): say so in `description`.
 
 With `mode`, top-level legacy build settings are refused
 (`CREATE_MODE_FIELD_CONFLICT`). A route-inappropriate setting is refused
@@ -121,8 +124,11 @@ PNG, JPEG, or WebP; datasheets must be PDF.
 | --- | --- | --- | --- | --- |
 | `newton_solver` | `mujoco`, `style3D` | `mujoco` | all | Read only when `engine` includes `newton`. |
 
-All MCP assets are rigid. Joints still connect rigid parts: use Diffusion
-structure: articulated_parts or Parametric Low articulation: true.
+Diffusion and Parametric Low assets are rigid. Joints still connect rigid
+parts: use Diffusion structure: articulated_parts or Parametric Low
+articulation: true. For a soft or mixed body, use `mode: mad_max` and describe
+the physics in `description`; a `body_type` setting on another route is
+refused because those routes build rigid bodies.
 
 ## Route and research
 

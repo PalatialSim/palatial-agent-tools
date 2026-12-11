@@ -271,6 +271,22 @@ they can instead stay untextured.
 The MCP omits the collision override for auto, using the API's current medium
 choice on Low. A rigid object needs no body_type. Mad Max chooses proxies itself.
 
+## A soft body
+
+```json
+{
+  "source": "text",
+  "name": "Orange square towel",
+  "description": "An orange cotton terry towel, 30 by 30 cm. The whole object is deformable cloth: build it as a soft body, not a rigid one.",
+  "engine": ["isaac_sim"],
+  "mode": "mad_max"
+}
+```
+
+Only Mad Max builds soft and mixed bodies, and it takes no `parameters`: the
+description carries the physics. For a mixed body, say which parts are rigid
+and which deform.
+
 ## A hard polygon budget
 
 Only when the user gives a number. Strict mode takes exactly one target.
