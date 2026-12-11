@@ -85,6 +85,8 @@ const startSourceSchema = z.object({
   url: startSourceUrl
 }).strict().refine(source => (source.media_type === RECORDING_TIME_MAP_MEDIA_TYPE) === (source.filename === RECORDING_TIME_MAP_FILENAME), {
   path: ['media_type'], message: `application/json is only for the recording time map, named exactly ${RECORDING_TIME_MAP_FILENAME}.`
+}).refine(source => source.filename === RECORDING_TIME_MAP_FILENAME || !/\.(json|csv|tsv)$/i.test(source.filename), {
+  path: ['filename'], message: `JSON, CSV and TSV files are not scene sources, except the recording time map named exactly ${RECORDING_TIME_MAP_FILENAME}.`
 });
 export const createSceneSchema = legacyCreateSceneSchema.safeExtend({
   sources: z.array(z.union([startSourceSchema, sceneSourceSchema])).max(32).describe('HTTPS source URLs with filename and media_type (images, videos, PDF documents, 3D scans, point clouds and splats, or the recording time map inputs-manifest.json as application/json). Previously uploaded descriptors are deprecated.').optional(),

@@ -777,6 +777,8 @@ test('a scene starts with its recording time map only under its exact name and w
   assert.equal(url('inputs-manifest.json', 'application/json'), true);
   assert.equal(url('measurements.json', 'application/json'), false);
   assert.equal(url('inputs-manifest.json', 'image/png'), false);
+  for (const name of ['foo.json', 'poses.csv', 'readings.TSV']) assert.equal(url(name, 'application/octet-stream'), false);
+  assert.equal(url('inputs-manifest.json', 'application/octet-stream'), false);
 
   let requests = 0;
   const refuse = api(async () => { requests++; return response({ scene_id: sceneId }); });
