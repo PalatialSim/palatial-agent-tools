@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { isNewer } from './update.js';
+import { VERSION } from './version.js';
 
 // One copy of the guidance ships in the package. The Claude Code skill and the
 // MCP guide tool and resources all read these files, so the two delivery paths
@@ -9,6 +12,9 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 
 export const SKILL_NAME = 'palatial';
 const OWNER = '@palatial/agent-tools';
 const OWNER_FILE = '.palatial-agent-tools.json';
+// SHA-256 of every guidance file shipped up to 0.1.21. Copies made before the ownership marker, or
+// copied from the repository, are recognized by content. Later copies carry the marker instead.
+const SHIPPED_FILES = JSON.parse(readFileSync(new URL('./shipped-skill-files.json', import.meta.url), 'utf8'));
 const SKILL_ROOT = new URL('../skills/palatial/', import.meta.url);
 
 export const GUIDE_TOPICS = [
@@ -64,6 +70,17 @@ function safeManagedPath(directory, file) {
   return destination;
 }
 
+/** An unmarked directory is ours only when every file in it is one this package has shipped. */
+async function isShippedCopy(directory) {
+  const files = await listInstalledFiles(directory);
+  if (!files.includes('SKILL.md')) return false;
+  for (const file of files) {
+    const shipped = Object.hasOwn(SHIPPED_FILES, file) ? SHIPPED_FILES[file] : [];
+    if (!shipped.includes(sha256(await readFile(path.join(directory, file))))) return false;
+  }
+  return true;
+}
+
 async function inspectOwnedSkill(directory) {
   let directoryInfo;
   try { directoryInfo = await lstat(directory); }
@@ -74,7 +91,8 @@ async function inspectOwnedSkill(directory) {
     const markerInfo = await lstat(path.join(directory, OWNER_FILE));
     if (markerInfo.isSymbolicLink() || !markerInfo.isFile()) throw new Error('invalid marker');
     marker = JSON.parse(await readFile(path.join(directory, OWNER_FILE), 'utf8'));
-  } catch {
+  } catch (error) {
+    if (error.code === 'ENOENT' && await isShippedCopy(directory).catch(() => false)) return { exists: true, owned: true };
     return { exists: true, owned: false, reason: 'The existing directory has no valid Palatial ownership marker.' };
   }
   if (marker.owner !== OWNER || marker.schema_version !== 1 || !marker.files || Array.isArray(marker.files) || typeof marker.files !== 'object') {
@@ -95,7 +113,7 @@ async function inspectOwnedSkill(directory) {
     if (info.isSymbolicLink() || !info.isFile()) return { exists: true, owned: false, reason: `Managed path is not a regular file: ${file}.` };
     if (typeof expectedHash !== 'string' || expectedHash !== sha256(await readFile(destination))) return { exists: true, owned: false, reason: `Managed file was modified after installation: ${file}.` };
   }
-  return { exists: true, owned: true };
+  return { exists: true, owned: true, version: marker.version, files: marker.files };
 }
 
 /**
@@ -128,7 +146,7 @@ export async function installClaudeSkill({ env = process.env, dryRun = false } =
       await mkdir(path.dirname(destination), { recursive: true });
       await writeFile(destination, content, { flag: 'wx', mode: 0o600 });
     }
-    await writeFile(path.join(staging, OWNER_FILE), JSON.stringify({ owner: OWNER, schema_version: 1, files: hashes }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(path.join(staging, OWNER_FILE), JSON.stringify({ owner: OWNER, schema_version: 1, version: VERSION, files: hashes }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     if (inspection.exists) { await rename(directory, backup); backedUp = true; }
     try { await rename(staging, directory); }
     catch (error) {
@@ -141,4 +159,25 @@ export async function installClaudeSkill({ env = process.env, dryRun = false } =
     if (backedUp) await rename(backup, directory).catch(() => {});
   }
   return { installed: true, action, path: directory, files };
+}
+
+/**
+ * Bring an installed skill up to this version. The MCP server runs it at startup, which every way of
+ * updating the package leads to, so the skill never describes an older API than the tools beside it.
+ * It only refreshes a copy this package wrote: installing one is setup's job.
+ */
+export async function refreshClaudeSkill({ env = process.env, version = VERSION } = {}) {
+  const directory = claudeSkillDirectory(env);
+  const inspection = await inspectOwnedSkill(directory);
+  if (!inspection.exists) return { action: 'absent' };
+  if (!inspection.owned) return { action: 'skipped', reason: inspection.reason };
+  // Two installations can share one skill directory; the newer one keeps it.
+  let newer = false;
+  try { newer = isNewer(inspection.version, version); } catch { /* A copy without a release version is older. */ }
+  if (newer) return { action: 'newer' };
+  if (inspection.files) {
+    const packaged = await Promise.all(GUIDE_TOPICS.map(async ({ file }) => [file, sha256(await readFile(new URL(file, SKILL_ROOT)))]));
+    if (packaged.length === Object.keys(inspection.files).length && packaged.every(([file, hash]) => inspection.files[file] === hash)) return { action: 'current' };
+  }
+  return { action: (await installClaudeSkill({ env })).action };
 }

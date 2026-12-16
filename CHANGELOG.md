@@ -3,6 +3,9 @@
 ## 0.1.21
 
 - Start a scene with its recording time map: `palatial_create_scene` and the scene CLI accept the recording prep tool's `inputs-manifest.json` (exactly that name, `application/json`, at most 32 MiB) through `source_paths` or `sources`. Any other JSON file is still refused.
+- Keep the Claude Code skill current: the MCP server refreshes an installed skill at startup when the package is newer, and `setup` also replaces copies installed before the ownership marker existed. Skills with your own edits or files are still left alone.
+- Leave the route to the server when a request names none: the guidance no longer describes a client default, and such a request may carry `product_research`. Naming Diffusion or Parametric Low is unchanged.
+- Remove the outdated 80-token minimum from the retry guidance.
 
 ## 0.1.20
 

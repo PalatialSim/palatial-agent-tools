@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { mcpCreateSchema } from '../src/client.js';
-import { GUIDE_TOPICS, readGuide, claudeSkillDirectory, installClaudeSkill } from '../src/guide.js';
+import { GUIDE_TOPICS, readGuide, claudeSkillDirectory, installClaudeSkill, refreshClaudeSkill } from '../src/guide.js';
 
 const guideFile = file => readFile(new URL(`../skills/palatial/${file}`, import.meta.url), 'utf8');
 
@@ -207,6 +207,53 @@ test('setup refreshes an owned skill across package file additions and removals'
   await writeFile(markerPath, JSON.stringify(larger));
   assert.equal((await installClaudeSkill({ env })).action, 'refreshed');
   await assert.rejects(stat(retired), { code: 'ENOENT' });
+});
+
+async function shippedCopy(t, name) {
+  const home = await mkdtemp(path.join(tmpdir(), name));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { CLAUDE_CONFIG_DIR: home };
+  await installClaudeSkill({ env });
+  return { env, directory: claudeSkillDirectory(env), marker: path.join(claudeSkillDirectory(env), '.palatial-agent-tools.json') };
+}
+
+test('a shipped copy without an ownership marker is replaced, and one edited line keeps it', async t => {
+  const { env, directory, marker } = await shippedCopy(t, 'palatial-skill-old-');
+  // The text this package shipped before 0.1.21, as an older install left it.
+  // Releases are packed with LF endings; a Windows checkout of the fixtures is not.
+  const shipped = async name => (await readFile(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const old = await shipped('shipped-troubleshooting.md');
+  for (const file of ['SKILL.md', 'references/parameters.md', 'references/recipes.md', 'references/scenes.md']) await rm(path.join(directory, file));
+  await writeFile(path.join(directory, 'SKILL.md'), await shipped('shipped-skill.md'));
+  await writeFile(path.join(directory, 'references', 'troubleshooting.md'), old);
+  await rm(marker);
+
+  await writeFile(path.join(directory, 'references', 'troubleshooting.md'), `${old}mine\n`);
+  assert.equal((await refreshClaudeSkill({ env })).action, 'skipped');
+  assert.equal((await installClaudeSkill({ env })).action, 'skipped');
+  await writeFile(path.join(directory, 'references', 'troubleshooting.md'), old);
+
+  assert.equal((await refreshClaudeSkill({ env })).action, 'refreshed');
+  for (const { file } of GUIDE_TOPICS) assert.equal(await readFile(path.join(directory, file), 'utf8'), await guideFile(file));
+  assert.equal((await refreshClaudeSkill({ env })).action, 'current');
+});
+
+test('the startup refresh installs nothing new and yields to a newer installation', async t => {
+  const empty = await mkdtemp(path.join(tmpdir(), 'palatial-skill-absent-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  assert.equal((await refreshClaudeSkill({ env: { CLAUDE_CONFIG_DIR: empty } })).action, 'absent');
+  await assert.rejects(stat(path.join(empty, 'skills')), { code: 'ENOENT' });
+
+  const { env, directory, marker } = await shippedCopy(t, 'palatial-skill-newer-');
+  const text = 'guidance from another version\n';
+  const owned = JSON.parse(await readFile(marker, 'utf8'));
+  await writeFile(path.join(directory, 'SKILL.md'), text);
+  owned.files['SKILL.md'] = createHash('sha256').update(text).digest('hex');
+  await writeFile(marker, JSON.stringify({ ...owned, version: '999.0.0' }));
+  assert.equal((await refreshClaudeSkill({ env })).action, 'newer');
+  assert.equal(await readFile(path.join(directory, 'SKILL.md'), 'utf8'), text);
+  await writeFile(marker, JSON.stringify({ ...owned, version: undefined }));
+  assert.equal((await refreshClaudeSkill({ env })).action, 'refreshed');
 });
 
 test('setup accepts a symlinked config root but still refuses unowned extra files', async t => {
