@@ -66,7 +66,12 @@ test('Parametric Low sends product_research with its parameters, and refuses a f
   assert.deepEqual(JSON.parse(calls.at(-1).body.get('parameters')), { articulation: true });
   await client.create({ ...base, mode: 'parametric', product_research: 'off', parameters: { face_budget: 50000 } });
   assert.equal(JSON.parse(calls.at(-1).body).product_research, 'off');
+  // With no route named, the server picks it, and the research request goes with it.
+  await client.create({ ...base, source: 'image', image_path: image, product_research: 'specs_only' });
+  assert.equal(calls.at(-1).body.get('product_research'), 'specs_only');
+  assert.equal(calls.at(-1).body.get('shape_model'), null);
   const before = calls.length;
+  await assert.rejects(client.create({ ...base, source: 'image', shape_model: 'diffusion', image_path: image, product_research: 'specs_only' }), /do not research/);
   await assert.rejects(client.create({ ...base, mode: 'parametric', product_research: 'on', parameters: { face_budget: 50000 } }), /face_budget/);
   assert.equal(calls.length, before);
 });

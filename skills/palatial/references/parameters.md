@@ -25,8 +25,11 @@ snapshot; read changed pages before using affected settings.
   `request_id` is stable submission identity; identical replay reuses the asset.
   Omit build fields, parameters (even `{}`), effort, product research, file-purpose
   overrides, named views, video and shape guides; use explicit modes for them.
-  Legacy `shape_model: auto` retains its old provider/model behavior and does not
-  invoke the selector.
+  A legacy request that names no route (no `mode` or `effort`, and no `shape_model`
+  or `shape_model: auto`) does not invoke the selector: the server picks the
+  route. Current servers pick Mad Max unless the settings, named views or engines
+  need Diffusion; servers without that default pick Diffusion. Name the route when
+  it matters: Diffusion or Parametric Low is always kept.
 - **Diffusion:** `structure` (`single_object`, `static_parts`, `articulated_parts`),
   mesh quality/density/triangle controls, decimation, texture generation/delivery,
   collision/physics, rigid solver and mesh repair.

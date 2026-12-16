@@ -8,7 +8,7 @@ import { getApiKey, saveApiKey, deleteApiKey } from '../src/auth.js';
 import { serveStdio } from '../src/mcp.js';
 import { VERSION } from '../src/version.js';
 import { checkForUpdate, applyUpdate } from '../src/update.js';
-import { readGuide, GUIDE_TOPICS } from '../src/guide.js';
+import { readGuide, refreshClaudeSkill, GUIDE_TOPICS } from '../src/guide.js';
 import { runSetup } from '../src/setup.js';
 import { checkDocs } from '../src/docs.js';
 
@@ -119,7 +119,12 @@ async function main() {
   if (values.version) { console.log(VERSION); return; }
   if (values.help || !command) { console.log(HELP); return; }
   if (positionals.length > 1) throw new Error('Unexpected positional arguments. Run palatial-agent --help.');
-  if (command === 'mcp') { await serveStdio(); return; }
+  if (command === 'mcp') {
+    // Guidance is optional: a skill directory that cannot be written must not stop the tools.
+    await refreshClaudeSkill().catch(() => {});
+    await serveStdio();
+    return;
+  }
   if (command === 'docs') return checkDocs();
   if (command === 'guide') {
     // The guidance is a document a person reads, so it prints as Markdown
