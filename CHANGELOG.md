@@ -6,6 +6,7 @@
 - Keep the Claude Code skill current: the MCP server refreshes an installed skill at startup when the package is newer, and `setup` also replaces copies installed before the ownership marker existed. Skills with your own edits or files are still left alone.
 - Leave the route to the server when a request names none: the guidance no longer describes a client default, and such a request may carry `product_research`. Naming Diffusion or Parametric Low is unchanged.
 - Remove the outdated 80-token minimum from the retry guidance.
+- Correct the stated size limit of a Mad Max shape guide: the server accepts 96 MiB per file and 96 MiB together with photos. The client never enforced the old 20 MiB figure.
 
 ## 0.1.20
 
