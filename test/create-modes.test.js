@@ -21,6 +21,8 @@ test('all three routes send mode-shaped JSON without adding legacy build setting
   const { client, calls } = await fixture(t);
   for (const route of [
     { mode: 'diffusion', parameters: { structure: 'single_object', run_simulation: false, texture_size: 2048 } },
+    { mode: 'diffusion', parameters: { structure: 'single_object', face_budget: 24000 } },
+    { mode: 'diffusion', parameters: { structure: 'single_object', body_type: 'rigid_bodies', face_budget: 200000 } },
     { mode: 'parametric', effort: 'low', parameters: { articulation: true, face_budget: 50000 } },
     { mode: 'parametric', effort: 'mad_max', parameters: {} },
     { mode: 'mad_max' }
@@ -39,6 +41,11 @@ test('route-inappropriate or mistyped parameters are refused before a remote wri
     { mode: 'diffusion', effort: 'low' },
     { mode: 'diffusion', product_research: 'on' },
     { mode: 'diffusion', parameters: { face_budget: 50000 } },
+    { mode: 'diffusion', parameters: { structure: 'static_parts', face_budget: 50000 } },
+    { mode: 'diffusion', parameters: { structure: 'single_object', face_budget: 1999 } },
+    { mode: 'diffusion', parameters: { structure: 'single_object', face_budget: 24000.5 } },
+    { mode: 'diffusion', parameters: { structure: 'single_object', face_budget: 24000, decimation: false } },
+    { mode: 'diffusion', parameters: { structure: 'single_object', face_budget: 24000, decimation_mode: 'strict', decimation_target_faces: 24000 } },
     { mode: 'parametric', parameters: { mesh_quality: 'high' } },
     { mode: 'parametric', parameters: { body_type: 'soft_bodies' } },
     { mode: 'parametric', parameters: { newton_solver: 'vbd' } },

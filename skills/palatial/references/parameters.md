@@ -33,8 +33,12 @@ snapshot; read changed pages before using affected settings.
 - **Diffusion:** `structure` (`single_object`, `static_parts`, `articulated_parts`),
   mesh quality/density/triangle controls, decimation, texture generation/delivery,
   collision/physics, rigid solver and mesh repair.
-  Defaults: static parts, high quality (medium for one object), medium collision,
-  4K textures and strict 100,000-face simplification.
+  Defaults: static parts, high quality, medium collision, 4K textures and strict
+  100,000-face simplification.
+  For one rigid object (`structure: single_object`), the server chooses the
+  triangle target. To set it, send `face_budget` (a whole number, 2,000-200,000)
+  without any decimation field. The mesh quality, density and triangle presets are
+  deprecated for these builds.
 - **Parametric Low:** `articulation` (false), `face_budget` (100,000; allowed
   2,000-200,000), `collision_quality` (medium), `run_simulation` (true),
   `optimize_textures` (true), and `newton_solver`
@@ -99,7 +103,7 @@ not the preference alone, when describing the result.
 | --- | --- | --- | --- | --- |
 | `image_path` | one PNG, JPEG, or WebP path | none | `image`, `cad` | Required for a single-image request. Optional for CAD; provide it when asking to generate textures from a reference. |
 | `image_paths` | 1 to 50 PNG, JPEG, or WebP paths | none | `image` | Parametric Low or any video build. Mad Max uses the server-owned combined input budget; each photo, mesh, video and generated specification counts. |
-| `video_path` | one MP4 or MOV path | none | `image` | Up to 300 MiB and 60 seconds; may accompany photos. Every video route requires empty parameters. Server validates duration and video bytes. |
+| `video_path` | one MP4 or MOV path | none | `image` | Up to 300 MiB and 120 seconds (2 minutes); may accompany photos. Every video route requires empty parameters. Server validates duration and video bytes. |
 | `reference_mesh_path` | scanned GLB path | none | `text`, `image` | Mad Max only; uploaded as reference_mesh. Counts as one input in the server-owned combined budget. |
 | `views` | object with `front`, `left`, `back`, `right` | none | `image` | Named angles of one object. Diffusion without video needs 2-4; Parametric or video builds can mix these with uploaded photos. |
 | `reconstruct` | boolean | ignored | `image` | Legacy API field. The current Queue ignores it: one image does not trigger synthetic view generation, and supplied views are processed directly. Omit this field. The client rejects it with `mad_max` effort. |
@@ -163,7 +167,8 @@ setting any of these fields.
 **The default already decimates.** When a `text` or `image` request specifies
 none of `decimation`, `decimation_mode`, `decimation_target_faces` or
 `decimation_target_ratio`, the API applies strict decimation with a 100,000
-face target. CAD does not decimate by default.
+face target. A single rigid Diffusion object is the exception: the server chooses
+its triangle target unless you send `face_budget`. CAD does not decimate by default.
 
 | Field | Values | Default | Sources | Notes |
 | --- | --- | --- | --- | --- |
@@ -176,8 +181,10 @@ face target. CAD does not decimate by default.
 
 Decide it this way:
 
-- No opinion on mesh size: set nothing. You get strict 100,000 faces on
-  generated sources.
+- No opinion on mesh size: set nothing. Parts builds get strict 100,000 faces,
+  and the server chooses a target for a single rigid Diffusion object.
+- A triangle target for a single rigid Diffusion object: `face_budget` with
+  `structure: "single_object"` and no decimation field.
 - A hard polygon budget: `decimation_mode: "strict"` plus exactly one of
   `decimation_target_faces` or `decimation_target_ratio`.
 - Let quality decide: `decimation_mode: "auto"` and no target.

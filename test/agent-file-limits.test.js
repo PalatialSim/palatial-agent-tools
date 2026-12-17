@@ -28,7 +28,7 @@ test('video boundary diagnostics remain explicit while generic files keep their 
 });
 
 test('video help states the server duration limit from one constant',()=>{
-  assert.equal(agentVideoMaxSeconds,60);
+  assert.equal(agentVideoMaxSeconds,120);
   for (const description of [createSchema.shape.video_path.unwrap().description, mcpAgentTurnSchema.shape.files.unwrap().description])
-    assert.match(description,/300 MiB.*60 seconds/);
+    assert.match(description,/300 MiB.*120 seconds/);
 });

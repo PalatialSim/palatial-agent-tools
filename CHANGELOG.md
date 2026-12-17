@@ -7,6 +7,8 @@
 - Leave the route to the server when a request names none: the guidance no longer describes a client default, and such a request may carry `product_research`. Naming Diffusion or Parametric Low is unchanged.
 - Remove the outdated 80-token minimum from the retry guidance.
 - Correct the stated size limit of a Mad Max shape guide: the server accepts 96 MiB per file and 96 MiB together with photos. The client never enforced the old 20 MiB figure.
+- Accept `parameters.face_budget` on Diffusion for a single rigid object (`structure: single_object`), from 2,000 to 200,000. The server chooses the triangle target when it is omitted.
+- Correct the stated product video length limit: the server accepts up to 120 seconds (2 minutes).
 
 ## 0.1.20
 
