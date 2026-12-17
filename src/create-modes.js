@@ -15,7 +15,7 @@ export function modeFields(flat) {
       ...Object.fromEntries(DIFFUSION_FIELDS.map(field => [field, flat[field]])),
       structure: z.enum(['single_object', 'static_parts', 'articulated_parts']).describe('Diffusion only: one solid object, separate rigid parts (default), or parts with joints.').optional(),
       articulation: z.boolean().describe('Parametric Low only: create joints; defaults to false.').optional(),
-      face_budget: z.number().int().min(2000).max(200000).describe('Parametric Low only: authored face budget, 2,000-200,000; defaults to 100,000.').optional()
+      face_budget: z.number().int().min(2000).max(200000).describe('Whole number, 2,000-200,000. Parametric Low: authored face budget, defaults to 100,000. Diffusion: triangle target for structure=single_object with rigid bodies, without decimation fields; the server chooses when omitted.').optional()
     }).strict().describe('Route-specific build settings. Diffusion accepts structure, mesh, texture, collision and physics settings. Parametric Low accepts articulation, face_budget, collision_quality, run_simulation, optimize_textures, replace_glass and a rigid newton_solver; with product_research on or specs_only it keeps them as stated settings except face_budget and collision_quality=x_high. Mad Max and every video request require an empty object or omission.').optional()
   };
 }
@@ -57,9 +57,14 @@ export function validateMode(p, ctx) {
   const researches = Boolean(p.video_path) || model === 'parametric';
   if (p.product_research !== undefined && !researches) refuse('CREATE_PRODUCT_RESEARCH_UNSUPPORTED', 'product_research requires mode=parametric or a video.', ['product_research']);
   const researchedLow = !p.video_path && model === 'parametric' && effort === 'low' && ['on', 'specs_only'].includes(p.product_research);
-  const allowed = p.video_path || model === 'parametric' && effort === 'mad_max' ? [] : model === 'diffusion' ? ['structure', ...DIFFUSION_FIELDS] : ['articulation', 'face_budget', ...LOW_FIELDS];
+  const allowed = p.video_path || model === 'parametric' && effort === 'mad_max' ? [] : model === 'diffusion' ? ['structure', 'face_budget', ...DIFFUSION_FIELDS] : ['articulation', 'face_budget', ...LOW_FIELDS];
   const unsupported = Object.keys(p.parameters || {}).filter(field => !allowed.includes(field));
   if (unsupported.length) refuse('CREATE_PARAMETERS_INVALID', `${unsupported.join(', ')} is unsupported for this route. ${allowed.length ? `Supported: ${allowed.join(', ')}.` : 'Mad Max and video builds take no build parameters.'}`, ['parameters']);
+  if (model === 'diffusion' && !p.video_path && p.parameters?.face_budget !== undefined) {
+    const { structure, body_type } = p.parameters;
+    if (structure !== 'single_object' || (body_type !== undefined && body_type !== 'rigid_bodies')) refuse('CREATE_PARAMETERS_INVALID', 'On Diffusion, face_budget requires structure=single_object with rigid bodies.', ['parameters', 'face_budget']);
+    if (['decimation', 'decimation_mode', 'decimation_target_faces', 'decimation_target_ratio'].some(field => p.parameters[field] !== undefined)) refuse('CREATE_PARAMETERS_INVALID', 'Use either face_budget or decimation settings, not both.', ['parameters', 'face_budget']);
+  }
   // A researched Low build is submitted from the Agent's Configuration, which has no face budget.
   if (researchedLow && p.parameters?.face_budget !== undefined) refuse('CREATE_PARAMETERS_INVALID', 'face_budget is not supported with product_research on Parametric Low; remove it or remove product_research.', ['parameters', 'face_budget']);
   if (researchedLow && p.parameters?.collision_quality === 'x_high') refuse('CREATE_PARAMETERS_INVALID', 'collision_quality=x_high is not supported with product_research on Parametric Low.', ['parameters', 'collision_quality']);
