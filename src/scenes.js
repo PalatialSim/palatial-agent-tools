@@ -18,7 +18,7 @@ export const sceneChildIntentSchema = z.object({
 export const sceneOptionsSchema = z.object({
   max_object_builds: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).describe('Maximum object builds allowed for this scene.').optional(),
   child_intent: sceneChildIntentSchema.optional(),
-  allowed_routes: z.array(z.enum(['diffusion', 'parametric', 'mad_max'])).min(1).max(3).refine(routes => new Set(routes).size === routes.length, 'Routes must be distinct.').optional(),
+  allowed_routes: z.array(z.literal('mad_max')).length(1).describe('Scene objects are built with Mad Max only. Omit this or send ["mad_max"].').optional(),
   max_child_attempts: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).describe('Maximum attempts per child order.').optional()
 }).strict();
 export const sceneSourceSchema = z.object({
