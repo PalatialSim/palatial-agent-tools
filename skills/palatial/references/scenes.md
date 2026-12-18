@@ -156,7 +156,7 @@ MCP has no separate answer, recover or retry tools. The JavaScript methods
   "auto_continue": true,
   "options": {
     "max_object_builds": 8,
-    "allowed_routes": ["diffusion", "parametric"],
+    "allowed_routes": ["mad_max"],
     "max_child_attempts": 2,
     "child_intent": {
       "schema": "palatial.scene-child-intent.v1",
@@ -182,8 +182,10 @@ or `MuJoCo`, physics validation, and provenance for every choice. Do not claim
 that defaults were selected by the user. `approved_default` means the user
 approved the default; use `user_stated` for a preference they expressed and
 `user_selected` for an explicit choice. Do not invent unsupported settings.
-Mad Max currently supports only `objectBehavior: articulated_parts`; do not
-include `mad_max` in `allowed_routes` with `single_object` or `static_parts`.
+Scene objects are built with Mad Max only, like a single asset built from the
+Dashboard: omit `allowed_routes` or send `["mad_max"]`. Any other route is
+refused before the scene starts. Mad Max accepts `single_object`,
+`static_parts` and `articulated_parts`.
 
 ## Inputs and delivery
 

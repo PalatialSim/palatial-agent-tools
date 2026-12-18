@@ -9,7 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { PalatialClient } from '../src/client.js';
 import { createServer } from '../src/mcp.js';
-import { createSceneSchema, createSceneLegacy, answerSceneSchema, sceneSourceSchema } from '../src/scenes.js';
+import { createSceneSchema, createSceneLegacy, answerSceneSchema, sceneSourceSchema, sceneOptionsSchema } from '../src/scenes.js';
 
 const workspace = '0123456789abcdef01234567';
 const sceneId = 'abcdef0123456789abcdef01';
@@ -789,4 +789,11 @@ test('a scene starts with its recording time map only under its exact name and w
   await writeFile(large, Buffer.alloc(32 * 1024 ** 2 + 1, 0x20));
   await assert.rejects(refuse.createScene({ ...input, source_paths: [large] }), /at most 32 MiB/);
   assert.equal(requests, 0);
+});
+
+test('scene options build objects with Mad Max only', () => {
+  assert.equal(sceneOptionsSchema.safeParse({ allowed_routes: ['mad_max'] }).success, true);
+  assert.equal(sceneOptionsSchema.safeParse({}).success, true);
+  for (const routes of [['diffusion'], ['parametric'], ['diffusion', 'parametric', 'mad_max'], []])
+    assert.equal(sceneOptionsSchema.safeParse({ allowed_routes: routes }).success, false, JSON.stringify(routes));
 });
