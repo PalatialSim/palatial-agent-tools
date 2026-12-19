@@ -35,6 +35,10 @@ test('MCP advertises the native intent tool and the direct asset lifecycle tools
   assert.equal((await client.callTool({ name: 'palatial_create_asset', arguments: {} })).isError, true);
   assert.equal((await client.callTool({ name: 'palatial_doctor', arguments: {} })).isError, true);
   assert.match(client.getInstructions(), /always executes unattended/);
+  assert.match(client.getInstructions(), /statusView/);
+  assert.match(client.getInstructions(), /validation-playback/);
+  assert.match(client.getInstructions(), /signed quote/);
+  assert.match(tools[0].description, /stage ownership/);
   const message = tools.find(tool => tool.name === 'palatial_message_scene');
   assert.match(message.description, /relayed to its director/);
   assert.match(message.description, /continue: the scene ended.*requires confirm_spend=true/);

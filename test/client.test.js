@@ -83,10 +83,18 @@ test('workspace enumeration establishes connectivity but does not assert create 
 test('status polling preserves processing and export phases without inferring completion', async t => {
   const record = { status: 'PROCESSING_IMPORT', progress: 84,
     processingSummary: { runId: 'run-1', executionId: 'exec-2', executor: 'hosted', currentStageKey: 'export', runStatus: 'running' },
-    export: { status: 'PROCESSING' } };
+    export: { status: 'PROCESSING' },
+    statusView: {
+      state: 'RUNNING', stage: 'texture', message: 'Processing texture', nextAction: 'WAIT', retryable: false,
+      timing: { submittedAt: '2026-12-19T12:00:00.000Z', lastProgressAt: '2026-12-19T12:04:12.000Z', estimatedWaitUntil: null },
+      billing: { quoteTokens: null, chargedTokens: 20, refundedTokens: 0 },
+      artifacts: { mesh: 'AVAILABLE', texture: 'PENDING', export: 'PENDING' }
+    }
+  };
   const { client } = await fixture(t, async () => json(record));
   const result = await client.getAsset('asset-1');
   assert.equal(result.status, 'PROCESSING_IMPORT');
+  assert.deepEqual(result.status_view, record.statusView);
   assert.deepEqual(result.details, record);
   assert.doesNotMatch(JSON.stringify(result), /"[^"]*queue[^"]*"\s*:/i);
 });
