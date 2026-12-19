@@ -695,7 +695,14 @@ export class PalatialClient {
     assetIdSchema.parse(assetId);
     const record = await this.request(`assets/${assetId}/status`);
     const status = statusValue(record) || 'UNKNOWN';
-    const result = { asset_id: assetId, status, details: record, ...billingMetadata(record), ...billingPause(record, this.base.origin, assetId) };
+    const result = {
+      asset_id: assetId,
+      status,
+      details: record,
+      ...(record?.statusView && typeof record.statusView === 'object' ? { status_view: record.statusView } : {}),
+      ...billingMetadata(record),
+      ...billingPause(record, this.base.origin, assetId)
+    };
     const route = generationRoute(record);
     if (route) {
       result.generation_route = route;
