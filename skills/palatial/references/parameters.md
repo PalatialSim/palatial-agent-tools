@@ -1,10 +1,11 @@
 # palatial_create_asset parameters
 
 MCP create arguments and their refusal rules. Text/image requests require
-mode. The MCP omits shape_model, texture_model, body_type, auto_scale and
-replace_glass. Diffusion and Parametric Low build rigid assets; Mad Max also
-builds soft and mixed bodies when the description asks for them. The CLI/API client keeps older flat
-request files compatible. Defaults come from the API when omitted.
+mode. The MCP omits shape_model, texture_model, body_type, newton_solver,
+auto_scale and replace_glass; body_type and newton_solver are deprecated and
+ignored. Every build is simulated after it is made, and that step decides which
+parts are rigid, which deform and which are jointed, from the description and
+photos. The CLI/API client keeps older flat request files compatible. Defaults come from the API when omitted.
 
 Set as little as possible. The defaults are chosen to produce a usable asset,
 and an omitted field is safer than a guessed one.
@@ -18,7 +19,7 @@ snapshot; read changed pages before using affected settings.
 | Field | Values | Default | Sources | Notes |
 | --- | --- | --- | --- | --- |
 | `mode` | `auto`, `diffusion`, `parametric`, `mad_max` | required for text/image | all | auto delegates selection and all settings to the existing unified create API. Explicit CAD omits mode; automatic CAD uses auto. mad_max is shorthand for Parametric at Mad Max effort. |
-| `parameters` | object with `mesh_quality`, `collision_quality`, `triangle_count`, `mesh_density`, `decimation`, `decimation_mode`, `decimation_target_faces`, `decimation_target_ratio`, `texture_size`, `optimize_textures`, `texture_max_resolution`, `run_simulation`, `newton_solver`, `repair_mesh`, `structure`, `articulation`, `face_budget` | route defaults | `text`, `image` | Only the settings allowed for the chosen route; see below. JSON types stay numbers and booleans, including multipart uploads. |
+| `parameters` | object with `mesh_quality`, `collision_quality`, `triangle_count`, `mesh_density`, `decimation`, `decimation_mode`, `decimation_target_faces`, `decimation_target_ratio`, `texture_size`, `optimize_textures`, `texture_max_resolution`, `run_simulation`, `repair_mesh`, `structure`, `articulation`, `face_budget` | route defaults | `text`, `image` | Only the settings allowed for the chosen route; see below. JSON types stay numbers and booleans, including multipart uploads. |
 
 - **Auto:** supply inputs and optional engine/quality goals only. `dryRun` previews
   the selected mode, effective settings and reason without creating or charging.
@@ -41,13 +42,11 @@ snapshot; read changed pages before using affected settings.
   deprecated for these builds.
 - **Parametric Low:** `articulation` (false), `face_budget` (100,000; allowed
   2,000-200,000), `collision_quality` (medium), `run_simulation` (true),
-  `optimize_textures` (true), and `newton_solver`
-  (`mujoco` or `style3D`). It authors rigid parts; mesh quality, texture size,
-  body type and mesh repair are unsupported settings.
+  and `optimize_textures` (true). Mesh quality, texture size and mesh repair
+  are unsupported settings.
 - **Mad Max and every video build:** omit `parameters` or send an empty object.
   Research decides the build settings. Mad Max takes exactly one engine.
-  It is the only route that builds soft bodies (cloth, towels, cable) and mixed
-  bodies (rigid parts carrying deformable ones): say so in `description`.
+  When most of the object deforms (cloth, towels, cable), prefer Mad Max.
 
 With `mode`, top-level legacy build settings are refused
 (`CREATE_MODE_FIELD_CONFLICT`). A route-inappropriate setting is refused
@@ -78,7 +77,7 @@ a primitive collider on Diffusion/Low.
 
 | Field | Values | Default | Sources | Notes |
 | --- | --- | --- | --- | --- |
-| `engine` | 1 to 3 of `isaac_sim`, `mujoco`, `newton` | `["isaac_sim"]` | all | Simulator profiles to build for. Each added engine is more work, so ask rather than requesting all three. |
+| `engine` | `isaac_sim`, `mujoco`, or both; `newton` is accepted | `["isaac_sim"]` | all | Simulators to build for. Each added engine is more work, so ask rather than requesting both. Newton runs inside Isaac Sim 6.2, so a request for it is built for Isaac Sim. |
 | `workspace` | workspace ID | the API key's workspace | all | Only needed when the key spans several workspaces. |
 
 ## Automatic goals and recovery
@@ -129,13 +128,13 @@ PNG, JPEG, or WebP; datasheets must be PDF.
 
 | Field | Values | Default | Sources | Notes |
 | --- | --- | --- | --- | --- |
-| `newton_solver` | `mujoco`, `style3D` | `mujoco` | all | Read only when `engine` includes `newton`. |
 
-Diffusion and Parametric Low assets are rigid. Joints still connect rigid
-parts: use Diffusion structure: articulated_parts or Parametric Low
-articulation: true. For a soft or mixed body, use `mode: mad_max` and describe
-the physics in `description`; a `body_type` setting on another route is
-refused because those routes build rigid bodies.
+What each part is made of is not a setting. Say in `description` what should
+bend, compress or drape (a cotton towel, a foam grip on a rigid handle); the
+simulation step builds those parts deformable and keeps the rest rigid. MuJoCo
+takes soft parts only when they are bonded to rigid parts, so use `isaac_sim`
+for an object that is soft all over. Joints connect rigid parts: use Diffusion
+structure: articulated_parts or Parametric Low articulation: true.
 
 ## Route and research
 
@@ -268,8 +267,8 @@ The client checks these before spending anything and names the refused rule.
   `regenerate_parts: true`, because they ask for opposite things.
 - `keep_existing_textures` and `physics_validation_only` are rejected alongside
   `apply_textures: true`, for the same reason.
-- body_type, auto_scale, replace_glass, collision_quality: x_high and
-  newton_solver: vbd are outside the MCP surface; older CLI files stay compatible.
+- body_type, newton_solver, auto_scale, replace_glass and collision_quality:
+  x_high are outside the MCP surface; older CLI files stay compatible.
 - OBJ, GLTF, STL, PLY, and FBX reject explicit requests to keep authored
   appearance. With a reference image, they also reject `apply_textures: false`.
   GLB is accepted for inspection; the API may reject it if no bound embedded

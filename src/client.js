@@ -114,7 +114,7 @@ const flatCreateSchema = z.object({
   name: assetName.describe('Asset name, 4-50 characters. Required for explicit/legacy creation; mode=auto can supply it.').optional(),
   description: z.string().trim().min(1).describe('What to build. The server owns the description length limit. Required for explicit/legacy creation or automatic text-only input; optional with automatic media.').optional(),
   workspace: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Workspace must be a 24-character hex workspace ID.').describe('All sources: optional workspace ID; omit to use the API-key workspace.').optional(),
-  engine: z.array(engine).min(1).max(3).default(['isaac_sim']).describe('All sources: simulator profiles; isaac_sim, mujoco, or newton; defaults to isaac_sim.').optional(),
+  engine: z.array(engine).min(1).max(3).default(['isaac_sim']).describe('All sources: simulators, isaac_sim and/or mujoco; defaults to isaac_sim. Newton runs inside Isaac Sim 6.2, so newton is accepted and built as isaac_sim.').optional(),
   image_path: z.string().describe('Image: one PNG/JPEG/WebP input; CAD: optional PNG/JPEG/WebP reference for texture generation; use instead of views.').optional(),
   image_paths: z.array(z.string()).min(1).max(50).describe('Image: 1-50 photos for Parametric Low or a video build; Mad Max counts all inputs, including its generated specification, against the server-owned build budget. Uploaded as repeated file fields.').optional(),
   video_path: z.string().min(1).describe(`Image only: one MP4/MOV product video, at most 300 MiB and ${agentVideoMaxSeconds} seconds. May accompany photos on any route; parameters must be empty. The server validates duration and video bytes.`).optional(),
@@ -126,8 +126,8 @@ const flatCreateSchema = z.object({
   create_articulation: z.boolean().describe('All sources: create joints for moving parts such as doors or wheels.').optional(),
   enable_parts_segmentation: z.boolean().describe('All sources: split into rigid parts; false for one rigid mesh, true for separate parts.').optional(),
   run_simulation: z.boolean().describe('All sources: request physics validation.').optional(),
-  body_type: z.enum(['rigid_bodies', 'soft_bodies', 'mixed_bodies']).describe('All sources: what the object is made to behave like. rigid_bodies is a solid object, soft_bodies deforms (cloth, garments, cable), mixed_bodies has both. Only Mad Max builds soft or mixed bodies: request shape_model=parametric with effort=mad_max and describe the physics in description; other routes refuse them.').optional(),
-  newton_solver: z.enum(['mujoco', 'style3D', 'vbd']).describe('All sources: Newton solver. Soft bodies accept only vbd; rigid bodies accept mujoco or style3D. Read only when engine includes newton.').optional(),
+  body_type: z.enum(['rigid_bodies', 'soft_bodies', 'mixed_bodies']).describe('Deprecated and ignored. Each build decides which parts are rigid or deform when it is simulated; say in description what should bend.').optional(),
+  newton_solver: z.enum(['mujoco', 'style3D', 'vbd']).describe('Deprecated and ignored: Newton runs inside Isaac Sim 6.2, which chooses its own solver.').optional(),
   repair_mesh: z.boolean().describe('All sources: close holes and fix bad geometry after generation.').optional(),
   replace_glass: z.boolean().describe('All sources: rebuild transparent or translucent parts as real glass. Set it for clear plastic, acrylic, resin, crystal, and lenses, not only for glass.').optional(),
   auto_scale: z.boolean().describe('All sources: scale the finished asset to the real-world size stated in the description.').optional(),
@@ -160,13 +160,12 @@ export const createSchema = modeCreateSchema.superRefine(validateMode);
 // The CLI/API client still reads existing request files. The advertised MCP
 // surface uses modes, so agents never need to pick redundant legacy models.
 const mcpCollisionQuality = z.enum(['auto', 'low', 'medium', 'high', 'sdf']).describe('Prefer auto. For Diffusion, Parametric Low and CAD this omits the API override, using its current medium default. Mad Max chooses proxies itself and accepts no build settings. Higher hull quality trades more collision detail for more work; sdf requests signed-distance-field collision.').optional();
-const mcpNewtonSolver = z.enum(['mujoco', 'style3D']).describe('Rigid-body Newton solver, read only when engine includes newton.').optional();
 const mcpParameters = modeCreateSchema.shape.parameters.unwrap()
-  .omit({ body_type: true, replace_glass: true, auto_scale: true })
-  .extend({ collision_quality: mcpCollisionQuality, newton_solver: mcpNewtonSolver })
-  .describe('Route-specific settings for rigid assets. Diffusion: structure, mesh, decimation, texture, collision, validation and repair. Parametric Low: articulation, face_budget, collision_quality, run_simulation, optimize_textures and newton_solver; with product_research on or specs_only, all but face_budget. Mad Max and video: omit or use {}.').optional();
-export const mcpCreateSchema = modeCreateSchema.omit({ shape_model: true, texture_model: true, body_type: true, replace_glass: true, auto_scale: true })
-  .extend({ parameters: mcpParameters, collision_quality: mcpCollisionQuality, newton_solver: mcpNewtonSolver }).superRefine((p, ctx) => {
+  .omit({ body_type: true, newton_solver: true, replace_glass: true, auto_scale: true })
+  .extend({ collision_quality: mcpCollisionQuality })
+  .describe('Route-specific settings. Diffusion: structure, mesh, decimation, texture, collision, validation and repair. Parametric Low: articulation, face_budget, collision_quality, run_simulation and optimize_textures; with product_research on or specs_only, all but face_budget. Mad Max and video: omit or use {}.').optional();
+export const mcpCreateSchema = modeCreateSchema.omit({ shape_model: true, texture_model: true, body_type: true, newton_solver: true, replace_glass: true, auto_scale: true })
+  .extend({ parameters: mcpParameters, collision_quality: mcpCollisionQuality }).superRefine((p, ctx) => {
   validateMode(p, ctx);
   if (p.source !== 'cad' && p.source !== 'files' && !p.mode) ctx.addIssue({ code: 'custom', path: ['mode'], message: 'Text/image MCP requests require mode: auto, diffusion, parametric, or mad_max.' });
 });
@@ -232,11 +231,6 @@ export function validateCreate(input) {
   // Both of these turn texture generation off, so asking for textures too is contradictory.
   if (p.apply_textures === true && p.keep_existing_textures === true) throw new Error('keep_existing_textures turns texture generation off, so it cannot be combined with apply_textures=true.');
   if (p.apply_textures === true && p.physics_validation_only === true) throw new Error('physics_validation_only keeps the existing textures, so it cannot be combined with apply_textures=true.');
-  // The API silently coerces a solver the body type cannot use. An agent that
-  // asked for one and quietly got another has no way to notice, so refuse the
-  // pair instead and name the value that body type accepts.
-  if (settings.body_type === 'soft_bodies' && settings.newton_solver && settings.newton_solver !== 'vbd') throw new Error('Soft bodies accept only newton_solver=vbd.');
-  if (settings.body_type === 'rigid_bodies' && settings.newton_solver === 'vbd') throw new Error('vbd is the soft-body solver. Rigid bodies accept newton_solver=mujoco or style3D.');
   const imageInputs = Number(Boolean(p.image_path)) + Number(Boolean(p.image_paths)) + Number(views.length > 0);
   if (p.source === 'image' && !imageInputs && !p.video_path) throw new Error('Image generation requires image_path, image_paths, named views, or video_path.');
   if (p.source === 'image' && model !== 'parametric' && !p.video_path && imageInputs !== 1) throw new Error('Diffusion requires image_path or named views without mixing them.');
