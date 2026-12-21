@@ -35,7 +35,11 @@ test('MCP advertises the native intent tool and the direct asset lifecycle tools
   assert.equal((await client.callTool({ name: 'palatial_create_asset', arguments: {} })).isError, true);
   assert.equal((await client.callTool({ name: 'palatial_doctor', arguments: {} })).isError, true);
   assert.match(client.getInstructions(), /always executes unattended/);
-  assert.match(client.getInstructions(), /statusView/);
+  for (const text of [client.getInstructions(), tools[0].description]) {
+    assert.match(text, /statusView.actions/);
+    assert.match(text, /CHECK_SOURCE/);
+    assert.match(text, /MODEL_EDIT/);
+  }
   assert.match(client.getInstructions(), /validation-playback/);
   assert.match(client.getInstructions(), /signed quote/);
   assert.match(tools[0].description, /stage ownership/);
@@ -73,9 +77,11 @@ test('scene tools reach the scene routes, and a paid continuation without confir
 
 test('single MCP tool submits native intent then polls the same id without planning or mutation', async t => {
   const calls = [];
+  const statusView = { state: 'COMPLETE', nextAction: 'WAIT_FOR_EXPORT', billing: { quoteTokens: null },
+    actions: { reprocess: { texture: 'CHECK_SOURCE' }, export: 'WAIT' } };
   const native = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/', fetchImpl: async (url, init) => {
     calls.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
-    return Response.json(init.method === 'POST' ? { id: 'request-receipt', status: 'running' } : { id: 'request-receipt', result: { accepted: true }, media: { texture: { state: 'pending' } } }, { status: init.method === 'POST' ? 202 : 200 });
+    return Response.json(init.method === 'POST' ? { id: 'request-receipt', status: 'running' } : { id: 'request-receipt', statusView, result: { accepted: true }, media: { texture: { state: 'pending' } } }, { status: init.method === 'POST' ? 202 : 200 });
   } });
   const client = await connect(t, async () => native);
   const input = { request_id: 'request-1', asset_id: 'asset-1', conversation_id: 'conversation-1', message: 'Build the cabinet in the source.', attachments: [{ id: 'cabinet.mp4', name: 'cabinet.mp4', kind: 'video', mime_type: 'video/mp4', bytes_in_asset: true }] };
@@ -83,6 +89,8 @@ test('single MCP tool submits native intent then polls the same id without plann
   assert.equal(receipt.isError, undefined);
   const poll = await client.callTool({ name: 'palatial_agent', arguments: { turn_id: receipt.structuredContent.id } });
   assert.equal(poll.structuredContent.result.accepted, true);
+  assert.deepEqual(poll.structuredContent.statusView, statusView);
+  assert.deepEqual(JSON.parse(poll.content[0].text).statusView, statusView);
   assert.equal(calls[0].url, 'https://dashboard.dev.palatial.cloud/api/v1/external/assets/asset-1/agent');
   assert.deepEqual(calls[0].body, { requestId: 'request-1', conversationId: 'conversation-1', message: input.message, attachments: [{ id: 'cabinet.mp4', name: 'cabinet.mp4', kind: 'video', mimeType: 'video/mp4', bytesInAsset: true }] });
   assert.deepEqual(calls[1], { url: 'https://dashboard.dev.palatial.cloud/api/v1/external/agent/request-receipt', method: 'GET', body: undefined });
