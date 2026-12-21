@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Offer Isaac Sim and MuJoCo as the simulators. Newton runs inside Isaac Sim 6.2, so `newton` is still accepted and the server builds it for Isaac Sim; a scene object target of `Newton` is packaged for Isaac Sim too.
+- Retire `body_type` and `newton_solver`. The CLI still accepts them from existing request files and the server ignores them; the MCP no longer offers them. Every build is simulated after it is made, and that step decides which parts are rigid, deform or are jointed, so describe what should bend in `description`.
+- Stop refusing a body type and Newton solver pair, and a `vbd` solver on Parametric Low, since neither setting is used.
+
 ## 0.1.21
 
 - Start a scene with its recording time map: `palatial_create_scene` and the scene CLI accept the recording prep tool's `inputs-manifest.json` (exactly that name, `application/json`, at most 32 MiB) through `source_paths` or `sources`. Any other JSON file is still refused.
