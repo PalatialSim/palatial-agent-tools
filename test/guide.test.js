@@ -298,3 +298,30 @@ test('help lists the guide command and every topic it accepts', () => {
   assert.match(help.stdout, /palatial-agent guide {2,}/);
   for (const entry of GUIDE_TOPICS) assert.ok(help.stdout.includes(entry.topic), `help omits the ${entry.topic} topic`);
 });
+
+test('startup preserves edits saved while the replacement is being prepared', async t => {
+  const { env, directory, marker } = await shippedCopy(t, 'palatial-skill-race-');
+  const skill = path.join(directory, 'SKILL.md');
+  const owned = JSON.parse(await readFile(marker, 'utf8'));
+  const old = 'previous release\n';
+  await writeFile(skill, old);
+  owned.files['SKILL.md'] = createHash('sha256').update(old).digest('hex');
+  await writeFile(marker, JSON.stringify(owned));
+
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const rename = fs.rename;
+  const hook = t.mock.method(fs, 'rename', async (from, to) => {
+    if (from === directory) await writeFile(skill, 'my edits\n');
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = await refreshClaudeSkill({ env });
+    assert.equal(await readFile(skill, 'utf8'), 'my edits\n');
+    assert.equal(result.action, 'skipped');
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
