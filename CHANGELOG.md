@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30-dev.0
+
+- Downloads follow the API to object storage. Scene downloads (`download`, `checkpoint-download`, `viewer-download`, `draft-views/file`) and asset exports accept a streamed answer, a redirect, or a JSON `{ url }` answer from the API, and fetch the presigned URL without the API key or any other header. The version, SHA-256 and size checked are the ones the API declared, never the storage response's own ETag. Asset exports now time out only after 120 s without progress, not 120 s in total.
+
 ## 0.1.29-dev.0
 
 - Scene creation (`palatial_create_scene`, `scene-create`, and `createScene`) now supports additional local and HTTPS scene source formats: photometric and measurement data (`CSV`, `JSON`, `TSV`), 3D point clouds and splats (`PLY`, `SPLAT`, `SPZ`, `KSPLAT`, `NPY`, `PCD`, `LAS`, `LAZ`, `E57`, `XYZ`, `PTS`), extended image formats (`HEIC`, `HEIF`, `TIFF`, `DNG`), and additional video formats (`MKV`, `INSV`), as well as `application/octet-stream` for HTTPS URL sources.

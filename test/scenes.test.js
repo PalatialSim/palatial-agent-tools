@@ -114,7 +114,7 @@ test('versioned scene download caches verified receipts and preserves existing o
   assert.equal(await readFile(first.file, 'utf8'), 'modified');
 });
 
-test('invalid scene downloads clean reserved output without following redirects', async t => {
+test('invalid scene downloads clean reserved output and bound their redirects', async t => {
   for (const [payload, options] of [['not a zip', {}]]) {
     const directory = await temporary(t);
     const payloadVersion = `sha256:${hash(Buffer.from(payload))}`;
@@ -122,10 +122,128 @@ test('invalid scene downloads clean reserved output without following redirects'
     await assert.rejects(client.downloadScene({ scene_id: sceneId, version: payloadVersion, output_dir: directory }), /ZIP|download limit/);
     assert.deepEqual(await readdir(directory), []);
   }
-  const directory = await temporary(t); let calls = 0;
-  const client = api(async () => { calls++; return new Response(null, { status: 302, headers: { location: 'https://untrusted.example/?secret=value' } }); });
-  await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: directory }), /did not return an archive/);
-  assert.equal(calls, 1);
+  // A JSON answer that names no URL is not an archive.
+  const jsonDir = await temporary(t);
+  const jsonOnly = api(async () => response({ status: 'ready' }));
+  await assert.rejects(jsonOnly.downloadScene({ scene_id: sceneId, version, output_dir: jsonDir }), /did not return an archive/);
+  assert.deepEqual(await readdir(jsonDir), []);
+  // Redirects are bounded and must stay HTTPS without credentials.
+  for (const [location, expected, calls] of [['https://loop.example/again', /Too many download redirects/, 6], ['http://insecure.example/x', /credential-free HTTPS/, 1], ['https://user:pass@r2.example/x', /credential-free HTTPS/, 1]]) {
+    const directory = await temporary(t); let seen = 0;
+    const client = api(async () => { seen++; return new Response(null, { status: 302, headers: { location } }); });
+    await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: directory }), expected);
+    assert.equal(seen, calls);
+    assert.deepEqual(await readdir(directory), []);
+  }
+  // A JSON answer that never finishes is abandoned at the JSON deadline and cancelled.
+  const slowDir = await temporary(t); let cancelled = false;
+  const slow = api(async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(Buffer.from('{"url":')); }, cancel() { cancelled = true; } }), { headers: { 'content-type': 'application/json' } }), { timeoutMs: 50 });
+  await assert.rejects(slow.downloadScene({ scene_id: sceneId, version, output_dir: slowDir }), /timed out/);
+  assert.equal(cancelled, true);
+  assert.deepEqual(await readdir(slowDir), []);
+});
+
+test('scene downloads follow a presigned redirect or JSON url without sending the API key off the API', async t => {
+  const storage = 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/scenes/archive.zip?X-Amz-Signature=abc';
+  for (const kind of ['simulator', 'checkpoint', 'viewer']) {
+    const endpoint = { simulator: 'download', checkpoint: 'checkpoint-download', viewer: 'viewer-download' }[kind];
+    const payload = kind === 'viewer' ? Buffer.concat([Buffer.from('glTF'), Buffer.alloc(8)]) : zip;
+    const payloadVersion = `sha256:${hash(payload)}`;
+    for (const style of ['redirect', 'json']) {
+      const directory = await temporary(t), seen = [];
+      const client = api(async (url, options) => {
+        const parsed = new URL(url);
+        seen.push({ url: parsed, key: options.headers?.['x-api-key'], headers: options.headers });
+        if (parsed.origin !== 'https://dev.example') return new Response(payload, { headers: { etag: '"r2-md5-etag"', 'content-length': String(payload.length), 'content-type': 'application/octet-stream' } });
+        if (parsed.pathname.endsWith(`/${endpoint}`)) {
+          return style === 'redirect'
+            ? new Response(null, { status: 302, headers: { location: storage, etag: `"${payloadVersion}"` } })
+            : response({ url: storage, expiresAt: '2026-12-21T00:05:00Z', size: payload.length });
+        }
+        return response({ download: { version: payloadVersion }, checkpoint_download: { version: payloadVersion }, viewer_download: { version: payloadVersion } });
+      });
+      const result = await client.downloadScene({ scene_id: sceneId, output_dir: directory, kind });
+      assert.equal(result.version, payloadVersion);
+      assert.equal(result.sha256, payloadVersion.slice(7));
+      const storageCalls = seen.filter(call => call.url.origin !== 'https://dev.example');
+      assert.equal(storageCalls.length, 1, `${kind}/${style}`);
+      assert.deepEqual(storageCalls[0].headers, {}, 'storage gets no API key or any other header');
+      assert.ok(seen.filter(call => call.url.origin === 'https://dev.example').every(call => call.key === 'test-key'));
+    }
+  }
+  // Storage cannot steer the key back to the API: a redirect from storage gets no credentials.
+  const bounced = await temporary(t), bouncedCalls = [];
+  const bounce = api(async (url, options) => {
+    const parsed = new URL(url);
+    bouncedCalls.push({ path: parsed.pathname, origin: parsed.origin, headers: options.headers });
+    if (parsed.origin !== 'https://dev.example') return new Response(null, { status: 302, headers: { location: 'https://dev.example/api/v1/external/workspaces' } });
+    if (bouncedCalls.length === 1) return new Response(null, { status: 302, headers: { location: storage } });
+    return new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } });
+  });
+  await bounce.downloadScene({ scene_id: sceneId, version, output_dir: bounced });
+  assert.deepEqual(bouncedCalls.slice(1).map(call => call.headers), [{}, {}]);
+  // The JSON document's own ETag header is not the file version; a body version names it, quoted or not.
+  for (const body of [{ url: storage }, { url: storage, etag: version }, { url: storage, version }]) {
+    const dir = await temporary(t);
+    const client = api(async url => new URL(url).origin === 'https://dev.example'
+      ? new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', etag: 'W/"12-abc"' } })
+      : new Response(zip, { headers: { 'content-length': String(zip.length) } }));
+    assert.equal((await client.downloadScene({ scene_id: sceneId, version, output_dir: dir })).version, version);
+  }
+  const unversioned = await temporary(t);
+  const named = api(async url => {
+    const parsed = new URL(url);
+    if (parsed.origin !== 'https://dev.example') return new Response(zip, { headers: { 'content-length': String(zip.length) } });
+    if (parsed.pathname.endsWith('/download')) return response({ url: storage, etag: version });
+    return response({ download: { size: zip.length } });
+  });
+  assert.equal((await named.downloadScene({ scene_id: sceneId, output_dir: unversioned })).version, version);
+  // An expired or refused link says so.
+  const refusedDir = await temporary(t);
+  const refused = api(async url => new URL(url).origin === 'https://dev.example'
+    ? new Response(null, { status: 302, headers: { location: storage } })
+    : new Response('<Error>AccessDenied</Error>', { status: 403 }));
+  await assert.rejects(refused.downloadScene({ scene_id: sceneId, version, output_dir: refusedDir }), /Storage refused the download link \(HTTP 403\)/);
+  assert.deepEqual(await readdir(refusedDir), []);
+  // The digest the API declared is still enforced on bytes served by storage.
+  const tampered = await temporary(t);
+  const client = api(async url => new URL(url).origin === 'https://dev.example'
+    ? new Response(null, { status: 302, headers: { location: storage } })
+    : new Response(Buffer.from('504b030400000001', 'hex'), { headers: { 'content-length': '8' } }));
+  await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: tampered }), /SHA-256/);
+  assert.deepEqual(await readdir(tampered), []);
+  // A JSON size that disagrees with storage is refused.
+  const sized = await temporary(t);
+  const wrongSize = api(async url => new URL(url).origin === 'https://dev.example'
+    ? response({ url: storage, size: zip.length + 1 })
+    : new Response(zip, { headers: { 'content-length': String(zip.length) } }));
+  await assert.rejects(wrongSize.downloadScene({ scene_id: sceneId, version, output_dir: sized }), /Content-Length/);
+  // Without a requested version, only the API's own ETag can name it, never storage's.
+  const unnamed = await temporary(t);
+  const noApiEtag = api(async url => {
+    const parsed = new URL(url);
+    if (parsed.origin !== 'https://dev.example') return new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } });
+    if (parsed.pathname.endsWith('/download')) return new Response(null, { status: 302, headers: { location: storage } });
+    return response({ download: { size: zip.length } });
+  });
+  await assert.rejects(noApiEtag.downloadScene({ scene_id: sceneId, output_dir: unnamed }), /ETag/);
+});
+
+test('draft view images follow a presigned redirect without the API key', async t => {
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(8)]);
+  const imageVersion = `sha256:${hash(png)}`;
+  const directory = await temporary(t), seen = [];
+  const client = api(async (url, options) => {
+    const parsed = new URL(url);
+    seen.push({ origin: parsed.origin, key: options.headers?.['x-api-key'] });
+    if (parsed.origin !== 'https://dev.example') return new Response(png, { headers: { 'content-type': 'image/png', 'content-length': String(png.length) } });
+    if (parsed.pathname.endsWith('/draft-views/file')) return new Response(null, { status: 302, headers: { location: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/v.png?sig=1' } });
+    return response({ latest_draft: { version, views: [{ id: 'front', image: { version: imageVersion, media_type: 'image/png' } }] } });
+  });
+  const result = await client.downloadScene({ scene_id: sceneId, output_dir: directory, kind: 'draft_views' });
+  assert.equal(result.count, 1);
+  assert.equal(result.views[0].sha256, imageVersion.slice(7));
+  assert.deepEqual(seen.filter(call => call.origin !== 'https://dev.example').map(call => call.key), [undefined]);
 });
 
 test('scene download is independent of asset limits and verifies the declared stream length', async t => {
@@ -215,7 +333,6 @@ test('scene download rejects ETag, Content-Length and package digest mismatches 
 test('scene download aborts and cancels the response on invalid headers or stream failure', async t => {
   const valid = { 'content-type': 'application/zip', etag: `"${version}"`, 'content-length': String(zip.length) };
   for (const headers of [
-    { ...valid, 'content-type': 'application/json' },
     { ...valid, etag: '"wrong"' },
     { ...valid, 'content-length': 'invalid' },
     { ...valid, 'content-length': '1' }, // stream exceeds its declared size while writing
