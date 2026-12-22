@@ -58,4 +58,4 @@ Without a `goal`, a DROID recording is replayed only to measure how closely the 
 | `SIMULATION_PLAN_UNAVAILABLE` | The service is still waking up. Send the same request again. |
 | `NOT_FOUND` "Simulation tasks are unavailable" | Simulations are off for this workspace. |
 
-A start can also be refused by the simulation service. The simulation then stays a draft with the reason in `error`.
+A start can also be refused by the simulation service. The simulation then stays a draft with the reason in `error`. Change the input it names, show the new plan and ask again. The same plan would be refused again.
