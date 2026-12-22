@@ -34,7 +34,7 @@ async function readUrlAnswer(response, timeoutMs) {
   if (!reader) return undefined;
   const chunks = [];
   let total = 0, timer;
-  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Download answer timed out.')), timeoutMs ?? 30000); timer.unref?.(); });
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Download answer timed out.')), timeoutMs ?? 30000); });
   try {
     for (;;) {
       const { done, value } = await Promise.race([reader.read(), deadline]);
