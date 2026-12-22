@@ -2,13 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { Vector3 } from 'three';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { PalatialClient } from '../src/client.js';
 import { createServer } from '../src/mcp.js';
 import { registerPreview } from '../src/preview.js';
 import { loadModel } from '../view/load.js';
-import { standUp } from '../view/orientation.js';
+import { loadLibrary } from '../view/library.js';
 
 const ASSET = 'abcdef0123456789abcdef01';
 const STORAGE = 'https://storage.example.com/model.glb?signature=private';
@@ -40,18 +39,17 @@ async function connect(t, server) {
 const show = (client, asset_id = ASSET) => client.callTool({ name: 'palatial_preview_asset', arguments: { asset_id } });
 const part = (client, offset, length, asset_id = ASSET) => client.callTool({ name: 'palatial_preview_part', arguments: { asset_id, offset, length } });
 
-test('the preview tool names a page that needs no network, and its data tool is for that page only', async t => {
+test('the preview tool names a page that carries no key and makes no requests', async t => {
   const client = await connect(t, createServer({ clientFactory: async () => palatial().client }));
   const tools = (await client.listTools()).tools;
   const tool = tools.find(item => item.name === 'palatial_preview_asset');
   assert.equal(tool.annotations.readOnlyHint, true);
-  assert.deepEqual(tools.find(item => item.name === 'palatial_preview_part')._meta.ui.visibility, ['app']);
   const { contents: [page] } = await client.readResource({ uri: tool._meta.ui.resourceUri });
   assert.equal(page.mimeType, 'text/html;profile=mcp-app');
-  assert.deepEqual(page._meta.ui.csp, { connectDomains: [], resourceDomains: [] });
+  assert.deepEqual(page._meta.ui.csp, { connectDomains: [], resourceDomains: ['https://dashboard.palatial.cloud'] });
   assert.match(page.text, /^<!doctype html>/);
   assert.equal(page.text.match(/<\/script/g).length, 1);
-  assert.doesNotMatch(page.text, /<script[^>]+src=|<link/);
+  assert.doesNotMatch(page.text, /<script[^>]+src=|<link|fixture-key/);
 });
 
 test('showing an asset returns its name and page, and never the key or the storage link', async t => {
@@ -62,7 +60,6 @@ test('showing an asset returns its name and page, and never the key or the stora
   const read = await part(client, 1990, 100);
   assert.equal(read.structuredContent.total, 2000);
   assert.equal(read.structuredContent.up_axis, 'z');
-  assert.equal(read.structuredContent.front_axis, '-y');
   assert.equal(Buffer.from(read.structuredContent.data, 'base64').length, 10);
   assert.doesNotMatch(JSON.stringify([shown, read]), /fixture-key|signature=/);
   assert.equal(api.downloads(), 1);
@@ -182,12 +179,30 @@ test('a model that changes while it loads is read again, never mixed', async () 
   await assert.rejects(loadModel(source(before, () => String(revision++)), { sizes: [250, 50] }), /changed while it was loading/);
 });
 
-test('declared axes stand a model up and face its front to the camera', () => {
-  const turned = (up, front, vector) => new Vector3(...vector).applyMatrix4(standUp(up, front)).toArray().map(value => Math.round(value) + 0);
-  for (const [up, front, upVector, frontVector] of [['z', '-y', [0, 0, 1], [0, -1, 0]], ['z', undefined, [0, 0, 1], [0, -1, 0]], ['x', '+z', [1, 0, 0], [0, 0, 1]], ['y', '-z', [0, 1, 0], [0, 0, -1]], ['y', '+y', [0, 1, 0], [0, 0, 1]]]) {
-    assert.deepEqual(turned(up, front, upVector), [0, 1, 0]);
-    assert.deepEqual(turned(up, front, frontVector), [0, 0, 1]);
-    assert.ok(Math.abs(standUp(up, front).determinant() - 1) < 1e-9, 'a rotation, not a mirror image');
-  }
-  assert.deepEqual(turned(undefined, undefined, [1, 2, 3]), [1, 2, 3]);
+test('the page loads the viewer from the site of the asset, and refuses one it does not know', async () => {
+  const viewerUrl = `https://dashboard.example.com/viewer/${ASSET}`;
+  const library = { contract: 1, createViewer() {} };
+  const asked = [];
+  assert.equal(await loadLibrary(viewerUrl, { load: async address => { asked.push(address); return library; } }), library);
+  assert.deepEqual(asked, ['https://dashboard.example.com/embed/viewer/v1/viewer.js']);
+  for (const load of [async () => { throw new TypeError('Failed to fetch'); }, async () => ({ ...library, contract: 2 }), async () => ({}), () => new Promise(() => {})])
+    await assert.rejects(loadLibrary(viewerUrl, { load, waitMs: 20 }), /did not load in this window/);
+});
+
+test('a page can call only the tool that reads its model', async t => {
+  const client = await connect(t, createServer({ clientFactory: async () => palatial().client }));
+  const { tools } = await client.listTools();
+  assert.ok(tools.length > 10);
+  for (const { name, _meta } of tools) assert.deepEqual(_meta?.ui?.visibility, [name === 'palatial_preview_part' ? 'app' : 'model'], name);
+});
+
+test('the page may load scripts only from the site the server is connected to', async t => {
+  const page = async clientFactory => {
+    const client = await connect(t, createServer({ clientFactory }));
+    const { resources: [{ uri }] } = await client.listResources();
+    return (await client.readResource({ uri })).contents[0]._meta.ui.csp;
+  };
+  const dev = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/' });
+  assert.deepEqual(await page(async () => dev), { connectDomains: [], resourceDomains: ['https://dashboard.dev.palatial.cloud'] });
+  assert.deepEqual(await page(async () => { throw new Error('Not signed in'); }), { connectDomains: [], resourceDomains: ['https://dashboard.palatial.cloud'] });
 });

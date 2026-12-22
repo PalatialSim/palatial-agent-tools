@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.28
+## 0.1.27
 
-- See an asset in 3D inside the conversation. Ask "show me this asset" and `palatial_preview_asset` opens its finished model, which you can rotate and zoom. It is free and read-only, and works in clients that display MCP Apps, such as the Codex desktop app. Other clients get a link to the asset's page.
+- See an asset in 3D inside the conversation. Ask "show me this asset" and `palatial_preview_asset` opens its finished model, which you can rotate and zoom. It is free and read-only, and works in clients that display MCP Apps, such as the Codex desktop app. Other clients get a link to the asset's page. The preview uses the same viewer as the dashboard, so viewer updates do not need a plugin update.
 
 ## 0.1.26
 

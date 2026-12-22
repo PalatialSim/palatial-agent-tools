@@ -1,8 +1,9 @@
 // The 3D preview: one tool that shows an asset's finished model in clients that display MCP Apps, and the
-// data tool its page loads the model through. The page has no network access and never sees the API key.
+// data tool its page loads the model through. The page loads the Palatial viewer
+// from the Palatial site, has no other network access and never sees the API key.
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { assetIdSchema } from './client.js';
+import { assetIdSchema, DEFAULT_API_URL } from './client.js';
 import view from './preview-view.js';
 
 export const PREVIEW_MIME = 'text/html;profile=mcp-app';
@@ -83,7 +84,7 @@ async function openModel(client, assetId, maxBytes, stallMs) {
   if (!total) await finished;
   await until(4);
   if (bytes.subarray(0, 4).toString('latin1') !== 'glTF') { abort.abort(); throw new Error('This model is not in a format the preview can show.'); }
-  const { upAxis, frontAxis } = mesh.coordinateSystem ?? {};
+  const { upAxis } = mesh.coordinateSystem ?? {};
   return {
     name: typeof asset?.name === 'string' && asset.name.trim() ? asset.name.trim().slice(0, 200) : 'Palatial asset',
     total,
@@ -92,8 +93,7 @@ async function openModel(client, assetId, maxBytes, stallMs) {
     about: {
       total,
       revision: response.headers.get('etag') || randomUUID(),
-      ...(typeof upAxis === 'string' ? { up_axis: upAxis } : {}),
-      ...(typeof frontAxis === 'string' ? { front_axis: frontAxis } : {})
+      ...(typeof upAxis === 'string' ? { up_axis: upAxis } : {})
     }
   };
 }
@@ -137,14 +137,16 @@ export function registerPreview(server, client, run, { maxBytes = MAX_MODEL_BYTE
   const assetId = assetIdSchema.describe('ID of an asset in the API key workspace.');
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 
-  server.registerResource('Asset preview', PREVIEW_URI, { mimeType: PREVIEW_MIME }, async () => ({
-    contents: [{ uri: PREVIEW_URI, mimeType: PREVIEW_MIME, text: view, _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } } } }]
-  }));
+  server.registerResource('Asset preview', PREVIEW_URI, { mimeType: PREVIEW_MIME }, async () => {
+    // Without a sign-in there is no asset to show, but the page is still readable.
+    const site = await client().then(c => c.base.origin, () => new URL(DEFAULT_API_URL).origin);
+    return { contents: [{ uri: PREVIEW_URI, mimeType: PREVIEW_MIME, text: view, _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [site] } } } }] };
+  });
   server.registerTool('palatial_preview_asset', {
     description: 'Show the finished 3D model of an existing Palatial asset in the conversation, where the user can rotate and zoom it. Free and read-only. Use it when the user asks to see, show or look at an asset, or to show a result once it is READY. It shows the model only: it does not run a simulation, move joints or edit. Returns name and viewer_url; clients that cannot display it show the text, so give the user viewer_url there. An asset that is still being generated has no model yet; scenes are not supported.',
     inputSchema: z.object({ asset_id: assetId }).strict(),
     annotations: { title: 'Show an asset in 3D', ...annotations },
-    _meta: { ui: { resourceUri: PREVIEW_URI } }
+    _meta: { ui: { resourceUri: PREVIEW_URI, visibility: ['model'] } }
   }, ({ asset_id }) => run(async () => {
     const viewer_url = await viewerUrl(asset_id);
     try {

@@ -34,7 +34,7 @@ Creating or changing assets uses tokens from your Palatial workspace. See the [g
 
 - **Runs:** one local MCP server, `dist/palatial-agent.mjs`, started by your client with Node.js. It is built from the source in this repository. The plugin has no hooks.
 - **Sends:** your requests, and only the files you name in them, to the Palatial API at `dashboard.palatial.cloud`, with your API key. Generation runs on Palatial's servers. Large files and downloads go directly to Palatial's file storage.
-- **Shows:** the 3D preview, a page inside the plugin that your client displays in a sandbox. The page has no network access and never receives your API key; the MCP server downloads the model and hands it over. Previewed models stay in memory for about ten minutes and are not saved.
+- **Shows:** the 3D preview, a page inside the plugin that your client displays in a sandbox. The page loads one script, Palatial's 3D viewer, from the Palatial site and has no other network access. It never receives your API key and can call only the tool that reads its model; the MCP server downloads the model and hands it over. Previewed models stay in memory for about ten minutes and are not saved.
 - **Stores on your computer:** the API key in `~/.config/palatial-agent/credentials.json`, readable only by you; request and download receipts in `~/.local/state/palatial-agent/`; and the files you download, in the folder you choose.
 - **Reads:** `PALATIAL_API_KEY`, if you set it, instead of the saved key.
 

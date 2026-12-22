@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.28** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, a free 3D preview, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
+Package **0.1.27** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, a free 3D preview, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -72,6 +72,7 @@ Ask for an existing asset, for example "Show me asset ASSET_ID in 3D". `palatial
 
 - It needs a client that displays MCP Apps, such as the Codex desktop app. Codex CLI and Claude Code in a terminal show a link to the asset's page instead.
 - It shows the model only. Joints, simulation and editing stay in the dashboard and `palatial_agent`.
+- The 3D viewer is the dashboard's own, loaded from the site the plugin connects to. Where a client or an organization blocks it, the preview shows a link to the asset's page instead.
 - Models up to 200 MiB are supported. Scenes, and assets that are still being generated, have no preview.
 
 ## Archive, unarchive and retry export
@@ -139,7 +140,7 @@ If you registered Palatial with `palatial-agent setup` before, remove that regis
 ### Command line and manual registration
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.28/palatial-agent-tools-0.1.28.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.27/palatial-agent-tools-0.1.27.tgz
 palatial-agent login
 palatial-agent doctor
 palatial-agent setup --client codex

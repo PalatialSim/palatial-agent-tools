@@ -1,6 +1,6 @@
 {
   "name": "@palatial/agent-tools",
-  "version": "0.1.28",
+  "version": "0.1.27",
   "description": "Palatial API client and MCP server for Codex CLI and Claude Code. Generate and download simulation assets from your terminal.",
   "type": "module",
   "bin": {
@@ -41,7 +41,6 @@
   "license": "MIT",
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "2.2.0",
-    "esbuild": "0.28.2",
-    "three": "0.188.0"
+    "esbuild": "0.28.2"
   }
 }
