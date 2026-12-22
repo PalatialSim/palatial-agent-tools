@@ -128,12 +128,19 @@ test('invalid scene downloads clean reserved output and bound their redirects', 
   await assert.rejects(jsonOnly.downloadScene({ scene_id: sceneId, version, output_dir: jsonDir }), /did not return an archive/);
   assert.deepEqual(await readdir(jsonDir), []);
   // Redirects are bounded and must stay HTTPS without credentials.
-  for (const [location, expected] of [['https://loop.example/again', /Too many download redirects/], ['http://insecure.example/x', /credential-free HTTPS/], ['https://user:pass@r2.example/x', /credential-free HTTPS/]]) {
-    const directory = await temporary(t);
-    const client = api(async () => new Response(null, { status: 302, headers: { location } }));
+  for (const [location, expected, calls] of [['https://loop.example/again', /Too many download redirects/, 6], ['http://insecure.example/x', /credential-free HTTPS/, 1], ['https://user:pass@r2.example/x', /credential-free HTTPS/, 1]]) {
+    const directory = await temporary(t); let seen = 0;
+    const client = api(async () => { seen++; return new Response(null, { status: 302, headers: { location } }); });
     await assert.rejects(client.downloadScene({ scene_id: sceneId, version, output_dir: directory }), expected);
+    assert.equal(seen, calls);
     assert.deepEqual(await readdir(directory), []);
   }
+  // A JSON answer that never finishes is abandoned at the JSON deadline and cancelled.
+  const slowDir = await temporary(t); let cancelled = false;
+  const slow = api(async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(Buffer.from('{"url":')); }, cancel() { cancelled = true; } }), { headers: { 'content-type': 'application/json' } }), { timeoutMs: 50 });
+  await assert.rejects(slow.downloadScene({ scene_id: sceneId, version, output_dir: slowDir }), /timed out/);
+  assert.equal(cancelled, true);
+  assert.deepEqual(await readdir(slowDir), []);
 });
 
 test('scene downloads follow a presigned redirect or JSON url without sending the API key off the API', async t => {
@@ -146,7 +153,7 @@ test('scene downloads follow a presigned redirect or JSON url without sending th
       const directory = await temporary(t), seen = [];
       const client = api(async (url, options) => {
         const parsed = new URL(url);
-        seen.push({ url: parsed, key: options.headers?.['x-api-key'] });
+        seen.push({ url: parsed, key: options.headers?.['x-api-key'], headers: options.headers });
         if (parsed.origin !== 'https://dev.example') return new Response(payload, { headers: { etag: '"r2-md5-etag"', 'content-length': String(payload.length), 'content-type': 'application/octet-stream' } });
         if (parsed.pathname.endsWith(`/${endpoint}`)) {
           return style === 'redirect'
@@ -160,10 +167,44 @@ test('scene downloads follow a presigned redirect or JSON url without sending th
       assert.equal(result.sha256, payloadVersion.slice(7));
       const storageCalls = seen.filter(call => call.url.origin !== 'https://dev.example');
       assert.equal(storageCalls.length, 1, `${kind}/${style}`);
-      assert.equal(storageCalls[0].key, undefined, 'the API key never reaches storage');
+      assert.deepEqual(storageCalls[0].headers, {}, 'storage gets no API key or any other header');
       assert.ok(seen.filter(call => call.url.origin === 'https://dev.example').every(call => call.key === 'test-key'));
     }
   }
+  // Storage cannot steer the key back to the API: a redirect from storage gets no credentials.
+  const bounced = await temporary(t), bouncedCalls = [];
+  const bounce = api(async (url, options) => {
+    const parsed = new URL(url);
+    bouncedCalls.push({ path: parsed.pathname, origin: parsed.origin, headers: options.headers });
+    if (parsed.origin !== 'https://dev.example') return new Response(null, { status: 302, headers: { location: 'https://dev.example/api/v1/external/workspaces' } });
+    if (bouncedCalls.length === 1) return new Response(null, { status: 302, headers: { location: storage } });
+    return new Response(zip, { headers: { etag: `"${version}"`, 'content-length': String(zip.length) } });
+  });
+  await bounce.downloadScene({ scene_id: sceneId, version, output_dir: bounced });
+  assert.deepEqual(bouncedCalls.slice(1).map(call => call.headers), [{}, {}]);
+  // The JSON document's own ETag header is not the file version; a body version names it, quoted or not.
+  for (const body of [{ url: storage }, { url: storage, etag: version }, { url: storage, version }]) {
+    const dir = await temporary(t);
+    const client = api(async url => new URL(url).origin === 'https://dev.example'
+      ? new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', etag: 'W/"12-abc"' } })
+      : new Response(zip, { headers: { 'content-length': String(zip.length) } }));
+    assert.equal((await client.downloadScene({ scene_id: sceneId, version, output_dir: dir })).version, version);
+  }
+  const unversioned = await temporary(t);
+  const named = api(async url => {
+    const parsed = new URL(url);
+    if (parsed.origin !== 'https://dev.example') return new Response(zip, { headers: { 'content-length': String(zip.length) } });
+    if (parsed.pathname.endsWith('/download')) return response({ url: storage, etag: version });
+    return response({ download: { size: zip.length } });
+  });
+  assert.equal((await named.downloadScene({ scene_id: sceneId, output_dir: unversioned })).version, version);
+  // An expired or refused link says so.
+  const refusedDir = await temporary(t);
+  const refused = api(async url => new URL(url).origin === 'https://dev.example'
+    ? new Response(null, { status: 302, headers: { location: storage } })
+    : new Response('<Error>AccessDenied</Error>', { status: 403 }));
+  await assert.rejects(refused.downloadScene({ scene_id: sceneId, version, output_dir: refusedDir }), /Storage refused the download link \(HTTP 403\)/);
+  assert.deepEqual(await readdir(refusedDir), []);
   // The digest the API declared is still enforced on bytes served by storage.
   const tampered = await temporary(t);
   const client = api(async url => new URL(url).origin === 'https://dev.example'

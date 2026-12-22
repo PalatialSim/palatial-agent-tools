@@ -26,7 +26,10 @@ function positiveInteger(value) {
 // The API's JSON answer is small and immediate; read at most 64 KiB, within the JSON request deadline.
 async function readUrlAnswer(response, timeoutMs) {
   const length = Number(response.headers.get('content-length'));
-  if (Number.isFinite(length) && length > maxUrlAnswerBytes) throw new Error('Download answer is too large.');
+  if (Number.isFinite(length) && length > maxUrlAnswerBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Download answer is too large.');
+  }
   const reader = response.body?.getReader();
   if (!reader) return undefined;
   const chunks = [];
@@ -50,6 +53,12 @@ async function readUrlAnswer(response, timeoutMs) {
   return body;
 }
 
+/** A quoted strong ETag from a version or ETag value the API put in its JSON answer. */
+function quotedEtag(value) {
+  if (typeof value !== 'string' || !value || value.length > 200) return undefined;
+  return value.startsWith('"') || value.startsWith('W/') ? value : `"${value}"`;
+}
+
 /**
  * Returns `{ response, declared, redirected }`. `declared.etag` is the API's ETag (from its streamed
  * answer, its redirect, or `etag`/`version` in its JSON answer); `declared.bytes` the size its JSON
@@ -60,33 +69,40 @@ export async function openDownload(client, route, { signal } = {}) {
   let response = await client.request(route, { raw: true, timeoutMs: null, signal });
   let at = new URL(route, client.base);
   const declared = {};
-  const apiEtag = response.headers.get('etag');
-  if (apiEtag) declared.etag = apiEtag;
+  // Once the chain leaves the API, nothing it points at gets credentials, even an API URL.
   let redirected = false;
   for (let hop = 0; ; hop++) {
     let next;
+    const fromApi = !redirected;
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
+      if (fromApi && response.headers.get('etag')) declared.etag = response.headers.get('etag');
       await response.body?.cancel().catch(() => {});
       if (!location) throw new Error('Download redirect is missing a URL.');
       next = storageUrl(location, response.url || at);
-    } else if (response.ok && !redirected && /json/i.test(response.headers.get('content-type') || '')) {
+    } else if (response.ok && fromApi && /json/i.test(response.headers.get('content-type') || '')) {
       // Only the API's own answer may name a URL; a storage object that happens to be JSON is data.
+      // The JSON document's own ETag header describes the document, not the file: only the body counts.
       const answer = await readUrlAnswer(response, client.timeoutMs);
       if (!answer) return { response: undefined, declared, redirected };
       next = storageUrl(answer.url, at);
-      const etag = typeof answer.etag === 'string' ? answer.etag : typeof answer.version === 'string' ? `"${answer.version}"` : undefined;
-      if (etag) declared.etag = etag;
+      const etag = quotedEtag(answer.version) ?? quotedEtag(answer.etag);
+      if (etag) declared.etag = etag; else delete declared.etag;
       const bytes = positiveInteger(answer.size) ?? positiveInteger(answer.bytes) ?? positiveInteger(answer.sizeBytes) ?? positiveInteger(answer.size_bytes);
       if (bytes) declared.bytes = bytes;
     } else {
+      if (fromApi && response.headers.get('etag')) declared.etag = response.headers.get('etag');
+      if (redirected && !response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(`Storage refused the download link (HTTP ${response.status}). Nothing was saved; request the download again.`);
+      }
       return { response, declared, redirected };
     }
     if (hop >= maxHops) throw new Error('Too many download redirects.');
-    const sameApi = isApiUrl(client, next);
-    redirected = redirected || !sameApi;
+    const toApi = !redirected && isApiUrl(client, next);
+    redirected = !toApi;
     try {
-      response = await client.fetch(next, { redirect: 'manual', headers: sameApi ? { 'x-api-key': client.apiKey, Accept: 'application/json' } : {}, signal });
+      response = await client.fetch(next, { redirect: 'manual', headers: toApi ? { 'x-api-key': client.apiKey, Accept: 'application/json' } : {}, signal });
     } catch (error) {
       throw new Error(`Download transfer failed: ${error?.message ? String(error.message).replace(/https?:\/\/[^\s"']+/g, '[URL]') : 'network error'}`);
     }
