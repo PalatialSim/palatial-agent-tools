@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.25
+
+- Install Palatial as a plugin in Codex and Claude Code. Both use the same MCP server and skill, and need no global npm package. See the README for the commands.
+- Add `palatial_check_connection`: a free, read-only tool that confirms the connection and names the workspace. It creates, changes and charges nothing.
+- `palatial-agent login --api-url URL` remembers another Palatial API address together with the key, so clients that drop shell variables use the right one.
+- `palatial-agent doctor` also lists the workspace name.
+
 ## 0.1.24
 
 - Guidance names only tools that exist. The parameter, recipe and troubleshooting pages sent agents to retired MCP tools such as `palatial_get_asset`; they now use `palatial_agent` or the matching terminal command.

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { cliCommand } from './auth.js';
 import { createRoute, modeFields, validateMode } from './create-modes.js';
 import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene, downloadDraftViews } from './scenes.js';
 import { createAuto, automaticCreateInput } from './auto-create.js';
@@ -530,7 +531,7 @@ export class PalatialClient {
         const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: denied, 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
         if (route === 'workspaces' && [401, 403].includes(response.status) && payload?.code === 'API_KEY_INVALID') {
           throw withRetryAfter(new PalatialApiError(
-            `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run palatial-agent login in your terminal.`,
+            `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run ${cliCommand()} login in your terminal.`,
             { http_status: response.status, code: payload.code }
           ), retryAfter);
         }
@@ -599,7 +600,8 @@ export class PalatialClient {
   async doctor() {
     const workspaces = await this.request('workspaces');
     const items = Array.isArray(workspaces) ? workspaces : Array.isArray(workspaces?.data) ? workspaces.data : undefined;
-    return { authenticated: true, creation_authorization: 'not_verified', api_origin: this.base.origin, ...(items ? { workspace_count: items.length } : {}), message: 'Read-only connectivity check passed. Creating assets also requires workspace owner context and credits; this check does not verify those permissions.' };
+    const named = (items || []).filter(item => typeof item?.id === 'string' && typeof item.name === 'string').map(({ id, name }) => ({ id, name }));
+    return { authenticated: true, creation_authorization: 'not_verified', api_origin: this.base.origin, ...(items ? { workspace_count: items.length } : {}), ...(named.length ? { workspaces: named } : {}), message: 'Read-only connectivity check passed. Creating assets also requires workspace owner context and credits; this check does not verify those permissions.' };
   }
 
   async create(input) {

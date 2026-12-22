@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PalatialClient, validateCreate, createSchema, generationRoute, createOptionsForRoute, PUBLIC_GENERATION_ROUTES } from '../src/client.js';
-import { credentialPath, getApiKey, saveApiKey, deleteApiKey } from '../src/auth.js';
+import { credentialPath, cliCommand, getApiKey, getConnection, saveApiKey, deleteApiKey } from '../src/auth.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const secret = 'unit-test-key-never-log';
@@ -486,6 +486,15 @@ test('saved credentials have restricted permissions and environment keys take pr
   await saveApiKey(secret, env);
   assert.equal(await getApiKey(env), secret);
   assert.equal(await getApiKey({ ...env, PALATIAL_API_KEY: 'override' }), 'override');
+  assert.deepEqual(await getConnection(env), { apiKey: secret, baseUrl: undefined });
+  // A saved address belongs to the saved key: it must not redirect a key from the environment.
+  const other = 'https://other.example/api/v1/external/';
+  await saveApiKey(secret, env, other);
+  assert.deepEqual(await getConnection(env), { apiKey: secret, baseUrl: other });
+  assert.deepEqual(await getConnection({ ...env, PALATIAL_API_KEY: 'override' }), { apiKey: 'override', baseUrl: undefined });
+  assert.equal((await getConnection({ ...env, PALATIAL_API_URL: 'https://env.example/' })).baseUrl, 'https://env.example/');
+  assert.equal(cliCommand('/plugins/palatial/dist/palatial-agent.mjs'), 'node "/plugins/palatial/dist/palatial-agent.mjs"');
+  assert.equal(cliCommand('/lib/bin/palatial-agent.js'), 'palatial-agent');
   if (process.platform !== 'win32') assert.equal((await stat(credentialPath(env))).mode & 0o777, 0o600);
   await deleteApiKey(env);
   await assert.rejects(getApiKey(env), /not authenticated/);

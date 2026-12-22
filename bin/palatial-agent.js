@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { realpathSync } from 'node:fs';
 import { PalatialClient, PalatialApiError, DEFAULT_API_URL } from '../src/client.js';
-import { getApiKey, saveApiKey, deleteApiKey } from '../src/auth.js';
+import { getConnection, saveApiKey, deleteApiKey } from '../src/auth.js';
 import { serveStdio } from '../src/mcp.js';
 import { VERSION } from '../src/version.js';
 import { checkForUpdate, applyUpdate } from '../src/update.js';
@@ -15,6 +15,7 @@ import { checkDocs } from '../src/docs.js';
 const HELP = `Palatial Agent Tools ${VERSION} (Node.js 22+)
 
 palatial-agent login                      Enter your workspace API key privately
+palatial-agent login --api-url URL        Use and remember another Palatial API address
 palatial-agent logout                     Delete the locally saved API key
 palatial-agent doctor                     Read-only authentication/network check
 palatial-agent docs                       Check docs.palatial.cloud for changes
@@ -113,7 +114,7 @@ async function main() {
     client: { type: 'string' }, 'dry-run': { type: 'boolean' }, request: { type: 'string' },
     'asset-id': { type: 'string' }, 'scene-id': { type: 'string' }, text: { type: 'string' }, 'request-id': { type: 'string' },
     'confirm-spend': { type: 'boolean' }, 'expected-head': { type: 'string' }, 'regenerate-object': { type: 'string', multiple: true }, 'scene-version': { type: 'string' },
-    'output-dir': { type: 'string' }, checkpoint: { type: 'boolean' }, viewer: { type: 'boolean' }, 'draft-views': { type: 'boolean' }, 'allow-failed-export': { type: 'boolean' }, apply: { type: 'boolean' }, topic: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' }
+    'api-url': { type: 'string' }, 'output-dir': { type: 'string' }, checkpoint: { type: 'boolean' }, viewer: { type: 'boolean' }, 'draft-views': { type: 'boolean' }, 'allow-failed-export': { type: 'boolean' }, apply: { type: 'boolean' }, topic: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' }
   } });
   const command = positionals[0];
   if (values.version) { console.log(VERSION); return; }
@@ -146,10 +147,12 @@ async function main() {
     return setup.output;
   }
   if (command === 'login') {
+    const baseUrl = values['api-url'] || process.env.PALATIAL_API_URL || DEFAULT_API_URL;
+    // Validates the address before asking for a key.
+    new PalatialClient({ apiKey: 'unset', baseUrl });
     const apiKey = await readSecret();
-    const client = new PalatialClient({ apiKey, baseUrl: process.env.PALATIAL_API_URL || DEFAULT_API_URL });
-    await client.doctor();
-    await saveApiKey(apiKey);
+    await new PalatialClient({ apiKey, baseUrl }).doctor();
+    await saveApiKey(apiKey, process.env, baseUrl === DEFAULT_API_URL ? undefined : baseUrl);
     return { authenticated: true, message: 'Workspace key saved locally with restricted file permissions. PALATIAL_API_KEY, if set, takes precedence.' };
   }
   if (command === 'logout') {
@@ -158,7 +161,8 @@ async function main() {
   }
   const sceneCommands = ['scene-create', 'scene-get', 'scene-message', 'scene-stop', 'scene-download', 'scene-draft-views'];
   if (![...sceneCommands, 'doctor', 'create', 'reprocess', 'status', 'download', 'cancel'].includes(command)) throw new Error('Unknown command. Run palatial-agent --help.');
-  const client = new PalatialClient({ apiKey: await getApiKey(), baseUrl: process.env.PALATIAL_API_URL || DEFAULT_API_URL });
+  const connection = await getConnection();
+  const client = new PalatialClient({ apiKey: connection.apiKey, baseUrl: connection.baseUrl || DEFAULT_API_URL });
   if (sceneCommands.includes(command)) return sceneCommand(client, command, values);
   if (command === 'doctor') return { ...(await client.doctor()), version: VERSION, update: await checkForUpdate(), docs: await checkDocs() };
   if (command === 'create' || command === 'reprocess') {

@@ -43,13 +43,14 @@ try {
   try {
     assert.equal(client.getServerVersion().version, VERSION);
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map(tool => tool.name), ['palatial_agent', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export', 'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene']);
-    assert.match(tools[0].description, /300 MiB.*314572800 bytes.*Mad Max/);
-    assert.match(tools[0].inputSchema.properties.files.description, /300 MiB.*100 MiB/);
-    assert.ok(tools[0].inputSchema.properties.request_id);
-    assert.equal(tools[0].inputSchema.required?.includes('request_id') ?? false, false);
-    assert.ok(tools[0].inputSchema.properties.turn_id);
-    assert.equal(tools[0].inputSchema.properties.execution, undefined);
+    assert.deepEqual(tools.map(tool => tool.name), ['palatial_check_connection', 'palatial_agent', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export', 'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene']);
+    const agent = tools.find(tool => tool.name === 'palatial_agent');
+    assert.match(agent.description, /300 MiB.*314572800 bytes.*Mad Max/);
+    assert.match(agent.inputSchema.properties.files.description, /300 MiB.*100 MiB/);
+    assert.ok(agent.inputSchema.properties.request_id);
+    assert.equal(agent.inputSchema.required?.includes('request_id') ?? false, false);
+    assert.ok(agent.inputSchema.properties.turn_id);
+    assert.equal(agent.inputSchema.properties.execution, undefined);
     const result = await client.callTool({ name: 'palatial_agent', arguments: { turn_id: 'receipt-1' } });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /not authenticated/);

@@ -1,0 +1,41 @@
+{
+  "name": "palatial",
+  "version": "0.1.25",
+  "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
+  "author": {
+    "name": "Palatial",
+    "email": "info@palatial.cloud",
+    "url": "https://palatial.cloud/"
+  },
+  "homepage": "https://docs.palatial.cloud/integrations/codex-claude-code/",
+  "repository": "https://github.com/PalatialSim/palatial-agent-tools",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "3d",
+    "robotics",
+    "isaac-sim",
+    "mujoco",
+    "openusd"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.codex-plugin/mcp.json",
+  "interface": {
+    "displayName": "Palatial",
+    "shortDescription": "Simulation-ready 3D assets",
+    "longDescription": "Create simulation-ready 3D assets and scenes from text, images, CAD or video, follow their progress, change them and download them for Isaac Sim or MuJoCo. Generation runs on Palatial and uses your workspace tokens.",
+    "developerName": "Palatial",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://palatial.cloud/",
+    "privacyPolicyURL": "https://palatial.cloud/privacy-policy",
+    "termsOfServiceURL": "https://palatial.cloud/terms-of-use",
+    "defaultPrompt": [
+      "Check that Palatial is connected",
+      "Use Palatial to check the status of an asset. Read only, do not generate anything."
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "palatial",
+  "displayName": "Palatial",
+  "version": "0.1.25",
+  "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
+  "author": {
+    "name": "Palatial",
+    "email": "info@palatial.cloud",
+    "url": "https://palatial.cloud/"
+  },
+  "homepage": "https://docs.palatial.cloud/integrations/codex-claude-code/",
+  "repository": "https://github.com/PalatialSim/palatial-agent-tools",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "3d",
+    "robotics",
+    "isaac-sim",
+    "mujoco",
+    "openusd"
+  ],
+  "mcpServers": {
+    "palatial": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/palatial-agent.mjs",
+        "mcp"
+      ]
+    }
+  }
+}

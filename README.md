@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.24** exposes the MCP tool `palatial_agent` for asset intent, plus three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
+Package **0.1.25** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -106,21 +106,40 @@ See `skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes
 
 Requires Node.js 22 or newer and a Palatial workspace API key. Generation charges the shared workspace balance according to native postpaid stage billing. Your coding agent's model charges are separate.
 
+### Plugin (recommended)
+
+The plugin installs the MCP server and the Palatial skill together. Save your workspace key once, then add the plugin to the client you use:
+
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.24/palatial-agent-tools-0.1.24.tgz
+npx --yes https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.25/palatial-agent-tools-0.1.25.tgz login
+```
+
+| | Codex | Claude Code |
+|---|---|---|
+| Add | `codex plugin marketplace add PalatialSim/palatial-agent-tools` | `claude plugin marketplace add PalatialSim/palatial-agent-tools` |
+| Install | `codex plugin add palatial@palatial` | `claude plugin install palatial@palatial` |
+| Update | `codex plugin marketplace upgrade palatial`, then install again | `claude plugin marketplace update palatial`, then `claude plugin update palatial@palatial` |
+| Remove | `codex plugin remove palatial@palatial` | `claude plugin uninstall palatial@palatial` |
+
+Start a fresh session and ask:
+
+> Check that Palatial is connected.
+
+The agent calls `palatial_check_connection`, which is free, reads only the workspace name and starts nothing.
+If you registered Palatial with `palatial-agent setup` before, remove that registration first so the tools are not listed twice: `codex mcp remove palatial`, or `claude mcp remove --scope user palatial` and `rm -r ~/.claude/skills/palatial`.
+
+### Command line and manual registration
+
+```sh
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.25/palatial-agent-tools-0.1.25.tgz
 palatial-agent login
-palatial-agent setup --client codex
 palatial-agent doctor
+palatial-agent setup --client codex
 ```
 
 For Claude Code, use `palatial-agent setup --client claude-code`.
 Run `palatial-agent doctor` in the terminal to check workspace access without creating an asset.
-If the key is missing or invalid, check `PALATIAL_API_KEY` first because it overrides the key saved by `palatial-agent login`.
-Codex does not pass `PALATIAL_API_KEY` from your shell to MCP servers, so use `palatial-agent login` there.
-For automation, add `env_vars = ["PALATIAL_API_KEY"]` under `[mcp_servers.palatial]` in the Codex `config.toml`, and add it again after rerunning setup, which rewrites that entry.
-Never put API keys into tool arguments or chat.
 Start a fresh session in the configured client and confirm that `palatial_agent` appears in its tool list.
-
 To update, run `palatial-agent update --apply` and restart the client.
 To remove everything, unregister the server first, then delete the skill, the saved key and the package:
 
@@ -132,6 +151,13 @@ palatial-agent logout
 npm uninstall --global @palatial/agent-tools
 ```
 
+### API key
+
+If the key is missing or invalid, check `PALATIAL_API_KEY` first because it overrides the key saved by `palatial-agent login`.
+The plugin receives `PALATIAL_API_KEY` from your shell in both clients.
+With `palatial-agent setup`, Codex does not pass it: use `palatial-agent login`, or add `env_vars = ["PALATIAL_API_KEY"]` under `[mcp_servers.palatial]` in the Codex `config.toml` again after each setup.
+Never put API keys into tool arguments or chat.
+
 Use `palatial-agent --help` for standalone CLI compatibility operations. Local CLI guidance is available through `palatial-agent guide`; these commands are separate from the MCP tool catalog.
 
 ## Development
@@ -140,6 +166,11 @@ Use `palatial-agent --help` for standalone CLI compatibility operations. Local C
 npm run check
 npm test
 npm run test:package
+npm run build:plugin
 ```
+
+The repository root is the plugin for both clients: `.claude-plugin/`, `.codex-plugin/` and `.agents/plugins/` describe it, and all of them use `skills/` and the bundled server `dist/palatial-agent.mjs`.
+Run `npm run build:plugin` and commit `dist/` after changing `bin/` or `src/`; CI fails when they differ.
+Keep the version in `package.json` and both `plugin.json` files equal: clients install an update only when the plugin version changes.
 
 The normal `v*` Git tag workflow verifies package/tag version equality, runs checks, packs the tarball and publishes it with a SHA-256 checksum.

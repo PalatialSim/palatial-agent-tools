@@ -1,4 +1,6 @@
-{
+// SHA-256 of every guidance file shipped up to 0.1.21. Copies made before the ownership marker, or
+// copied from the repository, are recognized by content. Later copies carry the marker instead.
+export const SHIPPED_FILES = {
   "SKILL.md": [
     "01b05ffdc1cce3b9d1e0844b8fed071a6d893980320399e159e154ddbfcfc6fd",
     "04cd969fb940f8ea639c6e343d7c782b37e8e7879ad1b027d25b23c84963f2ba",
@@ -139,4 +141,4 @@
     "d6e2c45061b9cdfa19ddd9647703b8e6469744677a68e0f067fbecd281fc5382",
     "fa9678af4e6889993b77cd3ff23d72b62564ebf068ebc744c9c649b90fb25f0e"
   ]
-}
+};
