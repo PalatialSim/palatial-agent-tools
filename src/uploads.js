@@ -62,10 +62,10 @@ export function uploadKey({ sha256, size, filename, mediaType, purpose, target }
  * Sends one local file to `/uploads` (create, signed parts straight to object storage, complete) and
  * returns its `upload_id`. The caller then names that id where it would have sent the file. No URL or
  * storage detail leaves this function. The upload is keyed by the file and its target route, so a
- * repeated call resumes: parts the server already holds (`uploaded_parts`) are not sent again, and a
- * finished upload is reused as is. Parts go up in parallel; a failed part is retried on its own.
+ * repeated call resumes: creating it again answers the parts storage already holds (`uploaded_parts`),
+ * which are not sent again, and a finished upload is reused as is. Parts go up in parallel; a failed part is retried on its own.
  */
-export async function uploadFile(client, { path: filename, filename: name, mediaType, purpose, target, concurrency = defaultConcurrency, verifyTimeoutMs = 10 * 60000 }) {
+export async function uploadFile(client, { path: filename, filename: name, mediaType, purpose, target, concurrency = defaultConcurrency }) {
   const opened = await openRegularFile(filename);
   try {
     const size = opened.info.size;
@@ -115,22 +115,16 @@ export async function uploadFile(client, { path: filename, filename: name, media
         await client.sleep(retryDelayMs(response?.headers.get('retry-after'), 500 * attempt));
       }
     };
-    // An existing upload under this key: reuse it if finished, otherwise send only what storage lacks.
+    // The same key answers the same upload: `ready` is reused as is; `uploading` lists the parts storage
+    // already holds (and signs only the others). A failed upload is never answered here: the server starts
+    // a new one under the same key.
+    if (started.state !== 'uploading' && started.state !== 'ready') throw new Error('Invalid upload receipt. No file was submitted.');
     const held = new Set();
-    let startState = started.state;
-    if (startState === 'uploading' || startState === undefined) {
-      const status = await retrying(client, () => client.request(route, { structuredErrors: true }));
-      startState = status?.state ?? startState;
-      for (const number of Array.isArray(status?.uploaded_parts) ? status.uploaded_parts : []) {
-        if (Number.isSafeInteger(number) && number >= 1 && number <= partCount) held.add(number);
-      }
-    }
-    if (startState === 'failed') {
-      const code = typeof started?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(started.code) ? ` (${started.code})` : '';
-      throw Object.assign(new Error(`An earlier upload of this file failed${code}. No file was submitted.`), { upload_id: uploadId });
+    for (const number of Array.isArray(started.uploaded_parts) ? started.uploaded_parts : []) {
+      if (Number.isSafeInteger(number) && number >= 1 && number <= partCount) held.add(number);
     }
     const missing = [];
-    if (startState !== 'ready' && startState !== 'verifying') for (let number = 1; number <= partCount; number++) if (!held.has(number)) missing.push(number);
+    if (started.state === 'uploading') for (let number = 1; number <= partCount; number++) if (!held.has(number)) missing.push(number);
     const unsigned = missing.filter(number => !signed.has(number));
     for (let at = 0; at < unsigned.length; at += 100) await sign(unsigned.slice(at, at + 100));
     let next = 0, stopped = false;
@@ -142,25 +136,12 @@ export async function uploadFile(client, { path: filename, filename: name, media
     const failed = settled.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
     if ((await opened.handle.stat()).size !== size || await digestHandle(opened.handle, size) !== sha256) throw new Error('File changed during upload. No file was submitted.');
-    if (startState === 'ready') return uploadId;
-    const read = async (at, options) => retrying(client, async () => {
-      const response = await client.request(at, { ...options, structuredErrors: true, raw: true });
-      return { response, answer: await response.json() };
-    });
-    // Completion is idempotent; an upload already verifying is only read until it is ready.
-    let { response: state, answer } = await read(startState === 'verifying' ? route : `${route}/complete`, startState === 'verifying' ? {} : { method: 'POST' });
-    const deadline = Date.now() + verifyTimeoutMs;
-    for (;;) {
-      const current = answer?.state ?? answer?.status;
-      if (current === 'ready') return uploadId;
-      if (current !== 'verifying') {
-        const code = typeof answer?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(answer.code) ? `, ${answer.code}` : '';
-        throw Object.assign(new Error(`Upload was not accepted (${typeof current === 'string' ? current.slice(0, 40) : 'unknown state'}${code}). No file was submitted.`), { upload_id: uploadId });
-      }
-      const wait = retryDelayMs(state.headers.get('retry-after'), 2000);
-      if (Date.now() + wait > deadline) throw Object.assign(new Error('Upload verification did not finish in time. No file was submitted.'), { upload_id: uploadId });
-      await client.sleep(wait);
-      ({ response: state, answer } = await read(route, {}));
-    }
+    if (started.state === 'ready') return uploadId;
+    // Completion joins the stored parts and answers `ready`; it is idempotent, so a lost answer is asked again.
+    const answer = await retrying(client, () => client.request(`${route}/complete`, { method: 'POST', structuredErrors: true }));
+    if (answer?.state === 'ready') return uploadId;
+    const state = typeof answer?.state === 'string' ? answer.state.slice(0, 40) : 'unknown state';
+    const code = typeof answer?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(answer.code) ? `, ${answer.code}` : '';
+    throw Object.assign(new Error(`Upload was not accepted (${state}${code}). No file was submitted.`), { upload_id: uploadId });
   } finally { await opened.handle.close(); }
 }

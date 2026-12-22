@@ -65,14 +65,13 @@ test('a create over the inline budget sends the large file by upload_id and the 
       assert.equal(body.sha256, await sha256File(path.join(dir, 'big.glb')));
       assert.match(init.headers['Idempotency-Key'], /^[A-Za-z0-9._:-]{1,128}$/);
       // Only the first part is signed up front; the client signs the rest.
-      return json({ upload_id: uploadId, state: 'uploading', transport: 's3-multipart', part_size_bytes: partSize, part_count: partCount, expires_at: '2026-12-22T00:00:00Z', parts: [{ part_number: 1, url: `${r2}/b/k?part=1&X-Amz-Signature=s`, size_bytes: partSize }] }, 201);
+      return json({ upload_id: uploadId, state: 'uploading', transport: 's3-multipart', part_size_bytes: partSize, part_count: partCount, expires_at: '2026-12-22T00:00:00Z', uploaded_parts: [], parts: [{ part_number: 1, url: `${r2}/b/k?part=1&X-Amz-Signature=s`, size_bytes: partSize }] }, 201);
     }
     if (route === `uploads/${uploadId}/parts`) {
       const { part_numbers } = JSON.parse(init.body);
       return json({ parts: part_numbers.map(n => ({ part_number: n, url: `${r2}/b/k?part=${n}&X-Amz-Signature=s`, size_bytes: Math.min(partSize, size - (n - 1) * partSize) })) });
     }
-    if (route === `uploads/${uploadId}/complete`) { completed = true; return json({ upload_id: uploadId, state: 'verifying' }, 202, { 'Retry-After': '2' }); }
-    if (route === `uploads/${uploadId}`) return json({ upload_id: uploadId, state: completed ? 'ready' : 'uploading', size_bytes: size, uploaded_parts: [] });
+    if (route === `uploads/${uploadId}/complete`) { completed = true; return json({ upload_id: uploadId, state: 'ready', size_bytes: size }); }
     if (route === 'assets/create/cadtosim') {
       assert.ok(completed, 'the create waits for the upload to be ready');
       createBody = init.body;
@@ -93,7 +92,7 @@ test('a create over the inline budget sends the large file by upload_id and the 
   assert.ok(calls.filter(call => call.origin !== r2).every(call => call.headers['x-api-key'] === 'upload-test-key'));
   assert.equal(calls.filter(call => call.path.endsWith('/uploads')).length, 1, 'the upload is created once');
   assert.equal(calls.filter(call => call.path.endsWith('/cadtosim')).length, 1);
-  assert.ok(sleeps.includes(2000));
+  assert.deepEqual(sleeps, [500], 'only the failed part waited');
   assert.ok(!JSON.stringify(result).includes('X-Amz-Signature'));
 });
 
@@ -127,7 +126,7 @@ test('upload part URLs outside Palatial object storage are refused before any by
   assert.deepEqual(calls, ['POST dev.example/api/v1/external/uploads']);
 });
 
-test('a checksum failure stops before the create', async t => {
+test('a failed completion stops before the create', async t => {
   const routes = [];
   const { dir, client } = await fixture(t, async (url, init) => {
     const parsed = new URL(url);
@@ -135,13 +134,12 @@ test('a checksum failure stops before the create', async t => {
     const route = parsed.pathname.replace('/api/v1/external/', '');
     routes.push(route);
     if (route === 'uploads') return json({ upload_id: uploadId, state: 'uploading', part_size_bytes: 64 * MiB, part_count: 2, parts: [1, 2].map(n => ({ part_number: n, url: `${r2}/k?part=${n}`, size_bytes: n === 1 ? 64 * MiB : 95 * 1000 * 1000 - 64 * MiB })) }, 201);
-    if (route.endsWith('/complete')) return json({ upload_id: uploadId, state: 'failed', code: 'UPLOAD_CHECKSUM_MISMATCH' });
-    if (route === `uploads/${uploadId}`) return json({ upload_id: uploadId, state: 'uploading', uploaded_parts: [] });
+    if (route.endsWith('/complete')) return json({ upload_id: uploadId, state: 'failed', code: 'UPLOAD_STORED_MISMATCH' });
     throw new Error(`unexpected ${route}`);
   });
   const mesh = await sparse(dir, 'big.glb', 95 * 1000 * 1000);
-  await assert.rejects(client.create({ source: 'cad', name: 'Large mesh', description: 'A part', mesh_path: mesh, units: 'm', up_direction: 'z' }), /UPLOAD_CHECKSUM_MISMATCH/);
-  assert.deepEqual(routes, ['uploads', `uploads/${uploadId}`, `uploads/${uploadId}/complete`]);
+  await assert.rejects(client.create({ source: 'cad', name: 'Large mesh', description: 'A part', mesh_path: mesh, units: 'm', up_direction: 'z' }), /UPLOAD_STORED_MISMATCH/);
+  assert.deepEqual(routes, ['uploads', `uploads/${uploadId}/complete`]);
 });
 
 /** A mock API + storage that accepts any number of uploads and records what the create received. */
@@ -157,14 +155,13 @@ function uploadServer({ completeFailures = 0 } = {}) {
       const id = `upl_${String(state.uploads.length).padStart(26, '0')}`;
       state.uploads.push({ id, ...body });
       const count = Math.max(1, Math.ceil(body.size_bytes / (32 * MiB)));
-      return json({ upload_id: id, state: 'uploading', part_size_bytes: 32 * MiB, part_count: count, parts: Array.from({ length: count }, (_, i) => ({ part_number: i + 1, url: `${r2}/${id}?part=${i + 1}`, size_bytes: Math.min(32 * MiB, body.size_bytes - i * 32 * MiB) })) }, 201);
+      return json({ upload_id: id, state: 'uploading', part_size_bytes: 32 * MiB, part_count: count, uploaded_parts: [], parts: Array.from({ length: count }, (_, i) => ({ part_number: i + 1, url: `${r2}/${id}?part=${i + 1}`, size_bytes: Math.min(32 * MiB, body.size_bytes - i * 32 * MiB) })) }, 201);
     }
     if (route.endsWith('/complete')) {
       state.completeCalls++;
       if (completeLeft-- > 0) return json({ statusCode: 503, code: 'UPLOAD_UNAVAILABLE', message: 'busy', retryable: true }, 503, { 'Retry-After': '5' });
       return json({ state: 'ready' });
     }
-    if (/^uploads\/upl_[a-z0-9]{26}$/.test(route)) return json({ state: 'uploading', uploaded_parts: [] });
     if (route.startsWith('assets/create')) { state.createBody = init.body; state.createPath = route; return json({ id: 'asset-up', status: 'SUBMITTED' }, 201); }
     throw new Error(`unexpected ${route}`);
   };
@@ -209,12 +206,13 @@ test('a symbolic link to a large input is read the same way inline or uploaded',
   assert.deepEqual(JSON.parse(server.createBody.get('upload_ids')), { mesh: server.uploads[0].id });
 });
 
-test('an upload is keyed by its file and target, and a repeated call resumes it: only missing parts are sent, a finished one is reused', async t => {
+test('an upload is keyed by its file and target; creating it again resumes from the parts storage holds, and a finished one is reused', async t => {
   const size = 100 * 1000 * 1000, partSize = 32 * MiB, partCount = Math.ceil(size / partSize);
+  const signedFor = numbers => numbers.map(n => ({ part_number: n, url: `${r2}/k?part=${n}`, size_bytes: Math.min(partSize, size - (n - 1) * partSize) }));
   for (const [existing, expectedPuts, expectedRoutes] of [
-    [{ state: 'uploading', uploaded_parts: [2] }, [1, 3], ['uploads', `uploads/${uploadId}`, `uploads/${uploadId}/complete`]],
-    [{ state: 'ready' }, [], ['uploads']],
-    [{ state: 'verifying' }, [], ['uploads', `uploads/${uploadId}`]]
+    // The replayed create lists what storage holds and signs only the rest; nothing else is asked.
+    [{ state: 'uploading', uploaded_parts: [2], parts: signedFor([1, 3]) }, [1, 3], ['uploads', `uploads/${uploadId}/complete`]],
+    [{ state: 'ready', uploaded_parts: [], parts: [] }, [], ['uploads']]
   ]) {
     const puts = [], routes = [], keys = [];
     const { dir, client } = await fixture(t, async (url, init) => {
@@ -224,9 +222,8 @@ test('an upload is keyed by its file and target, and a repeated call resumes it:
       routes.push(route);
       if (route === 'uploads') {
         keys.push(init.headers['Idempotency-Key']);
-        return json({ upload_id: uploadId, state: existing.state, part_size_bytes: partSize, part_count: partCount, parts: existing.state === 'uploading' ? Array.from({ length: partCount }, (_, i) => ({ part_number: i + 1, url: `${r2}/k?part=${i + 1}`, size_bytes: Math.min(partSize, size - i * partSize) })) : [] }, 201);
+        return json({ upload_id: uploadId, part_size_bytes: partSize, part_count: partCount, ...existing }, 201);
       }
-      if (route === `uploads/${uploadId}`) return json(routes.includes(`uploads/${uploadId}/complete`) || existing.state === 'verifying' ? { state: 'ready' } : { ...existing, upload_id: uploadId });
       if (route.endsWith('/complete')) return json({ state: 'ready' });
       if (route.startsWith('assets/create')) return json({ id: 'asset-resumed' }, 201);
       throw new Error(`unexpected ${route}`);
