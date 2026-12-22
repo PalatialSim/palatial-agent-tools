@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30-dev.0
+
+- `create()` and the CLI `create` take local inputs up to 1 GiB (videos stay at 300 MiB), up from 256 MiB. When the files of one request add up to more than 90 MB, the largest fields go to Palatial storage first through `/uploads` (32 MiB parts sent four at a time straight to object storage, each failed part retried on its own with a freshly signed URL, then completed and verified by SHA-256) and the request names them in `upload_ids`; smaller fields stay inline as before. No storage URL is returned or logged. Needs a backend whose create routes accept `upload_ids`.
+
 ## 0.1.29-dev.0
 
 - Scene creation (`palatial_create_scene`, `scene-create`, and `createScene`) now supports additional local and HTTPS scene source formats: photometric and measurement data (`CSV`, `JSON`, `TSV`), 3D point clouds and splats (`PLY`, `SPLAT`, `SPZ`, `KSPLAT`, `NPY`, `PCD`, `LAS`, `LAZ`, `E57`, `XYZ`, `PTS`), extended image formats (`HEIC`, `HEIF`, `TIFF`, `DNG`), and additional video formats (`MKV`, `INSV`), as well as `application/octet-stream` for HTTPS URL sources.
