@@ -52,7 +52,7 @@ async function fakeClients(t) {
 
 test('repeating Claude Code setup keeps a current registration and replaces a stale one', { skip: process.platform === 'win32' }, async t => {
   const options = await fakeClients(t);
-  const attempt = async (registered, { removes = 0, extra = '' } = {}) => {
+  const attempt = async (registered, { removes = 0, extra = '  Environment:\n\nTo remove this server, run: claude mcp remove palatial -s user\n' } = {}) => {
     const calls = [];
     const setup = await runSetup({ ...options, client: 'claude-code', runner: (_command, args) => {
       calls.push(args[1]);

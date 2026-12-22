@@ -147,7 +147,9 @@ function registerClaudeAgain(run, addArgs, [node, executable]) {
     return { registered: true, message: 'Already registered with this installation.' };
   }
   // Re-adding would drop environment settings the user attached, possibly the only copy of a key.
-  if (lines.some(line => line.startsWith('Environment:'))) {
+  // Claude Code prints the heading even when there are none, so look at the line after it.
+  const environment = lines.indexOf('Environment:');
+  if (environment !== -1 && /^[A-Za-z_]\w*=/.test(lines[environment + 1] || '')) {
     return { registered: false, message: 'Palatial is already registered with a different installation and its own environment settings. Note those settings, run claude mcp remove --scope user palatial, then run setup again.' };
   }
   const removed = run(['mcp', 'remove', '--scope', 'user', 'palatial']);
