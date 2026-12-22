@@ -22,7 +22,7 @@ const keyOf = link => createHash('sha256').update(new URL(link).pathname).digest
 
 // What a build is doing, and which model it has so far: none, then the colored one, then possibly one with joints.
 async function readStatus(client, assetId) {
-  const { statusView: view } = await client.request(`assets/${assetId}/status`);
+  const { statusView: view, processingSummary } = await client.request(`assets/${assetId}/status`);
   if (!view) return {};
   const { state, message } = view;
   const mesh = view.artifacts?.mesh;
@@ -33,7 +33,9 @@ async function readStatus(client, assetId) {
     mesh === 'AVAILABLE' ? client.request(`assets/${assetId}/media/mesh`).then(answer => keyOf(answer.downloadUrl)) : undefined
   ]);
   const stages = (run?.stages ?? []).filter(stage => typeof stage?.label === 'string').map(({ label, status }) => ({ label, status }));
-  return { state, message, live, ...(stages.length ? { stages } : {}), ...(model ? { model } : {}) };
+  // A build can do several stages in one pass and settle them all at the end, so its stage names stand still meanwhile.
+  const step = processingSummary?.activeStages?.find(stage => stage?.substep?.label)?.substep.label;
+  return { state, message, live, ...(live && typeof step === 'string' ? { step } : {}), ...(stages.length ? { stages } : {}), ...(model ? { model } : {}) };
 }
 
 // A model whose file cannot be shown correctly. `unavailable` is told to the user and to the page.

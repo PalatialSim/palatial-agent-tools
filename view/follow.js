@@ -40,7 +40,9 @@ export async function follow(first, { read, show, report, wait, signal }) {
   }
 }
 
-export function describe({ state, message, stages = [] }) {
+export function describe({ state, message, step, stages = [] }) {
+  // What is being done now is closer to the truth than a stage that may cover several of them.
+  if (state === 'RUNNING' && step) return step;
   // A stage this build does not need is neither ahead nor done.
   const needed = stages.filter(stage => stage.status !== 'skipped');
   if (state !== 'RUNNING' || !needed.length) return message || 'Building';

@@ -227,7 +227,7 @@ function building(now) {
     requests.push(url.pathname);
     if (url.hostname === 'storage.example.com') return stored(now.file ?? glb(2000));
     if (url.pathname.endsWith('/media/mesh')) return now.mesh ? json({ downloadUrl: `https://storage.example.com/${now.mesh}?signature=${requests.length}` }) : json({ message: 'pending' }, 409);
-    if (url.pathname.endsWith('/status')) return json({ status: 'PROCESSING', statusView: { state: now.state, message: now.message ?? 'Processing', artifacts: { mesh: now.mesh ? 'AVAILABLE' : 'PENDING' } } });
+    if (url.pathname.endsWith('/status')) return json({ status: 'PROCESSING', ...(now.step ? { processingSummary: { activeStages: [{ key: 'texture' }, { key: 'shape-generation', substep: { key: 'pass', label: now.step } }] } } : {}), statusView: { state: now.state, message: now.message ?? 'Processing', artifacts: { mesh: now.mesh ? 'AVAILABLE' : 'PENDING' } } });
     if (url.pathname.endsWith('/pipeline-runs/current')) return now.stages ? json({ run: { stages: now.stages } }) : json({ message: 'none' }, 404);
     return json({ id: ASSET, name: 'Oak stool' });
   } });
@@ -258,6 +258,14 @@ test('a status names the same model across reads, a new one when it changes, and
   assert.equal(last.live, false);
   assert.notEqual(last.model, first.model);
   assert.doesNotMatch(JSON.stringify([first, last]), /storage|signature|fixture-key/);
+});
+
+test('a status names the step under way inside a stage, until the build ends', async t => {
+  const now = { state: 'RUNNING', step: 'Validating in Isaac Sim' };
+  const client = await connect(t, createServer({ clientFactory: async () => building(now).client }));
+  assert.equal((await status(client)).structuredContent.step, 'Validating in Isaac Sim');
+  now.state = 'FAILED';
+  assert.equal('step' in (await status(client)).structuredContent, false);
 });
 
 test('a page that asks for a newer model gets its bytes, not those kept from the one before', async t => {
@@ -333,6 +341,8 @@ test('progress is told in stage names, or in the words of the API without them',
   assert.equal(describe({ state: 'RUNNING', message: 'Processing texture', stages }), 'Building: Texture (1 of 3 stages done)');
   assert.equal(describe({ state: 'QUEUED', message: 'Waiting for capacity', stages }), 'Waiting for capacity');
   assert.equal(describe({ state: 'RUNNING', message: 'Processing' }), 'Processing');
+  assert.equal(describe({ state: 'RUNNING', message: 'Processing shape-generation', step: 'Validating in Isaac Sim', stages }), 'Validating in Isaac Sim');
+  assert.equal(describe({ state: 'QUEUED', message: 'Waiting for capacity', step: 'Validating in Isaac Sim' }), 'Waiting for capacity');
 });
 
 // Two parts of a jointed model, as written before and after files carried the place of each part.

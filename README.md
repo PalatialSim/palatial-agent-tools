@@ -70,7 +70,7 @@ The JavaScript methods `startAgentTurn(input)` and `getAgentTurn(id)` use camelC
 
 Ask for an existing asset, for example "Show me asset ASSET_ID in 3D". `palatial_preview_asset` shows its model in the conversation, where you can drag to rotate it and click, then scroll, to zoom. It is free and changes nothing.
 
-While an asset is being built, the preview shows which stage it is at, and shows the model as soon as its colors are ready. It checks every 10 seconds while it is on screen and replaces the model if a later stage improves it.
+While an asset is being built, the preview shows what is being done, and shows the model as soon as Palatial has a colored one. Some builds deliver every stage together, so their model appears at the end. It checks every 10 seconds while it is on screen and replaces the model if a later stage improves it.
 
 - It needs a client that displays MCP Apps, such as the Codex desktop app. Codex CLI and Claude Code in a terminal show a link to the asset's page instead.
 - It shows the model only. Joints, simulation and editing stay in the dashboard and `palatial_agent`.
