@@ -11,7 +11,7 @@
     {
       "name": "palatial",
       "displayName": "Palatial",
-      "source": "./",
+      "source": "./plugin",
       "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
       "homepage": "https://docs.palatial.cloud/integrations/codex-claude-code/",
       "repository": "https://github.com/PalatialSim/palatial-agent-tools",

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -23,25 +24,30 @@ async function connected(t, server) {
 }
 
 test('both plugins carry the package version, one skill folder and one server file', async () => {
-  const [claude, codex, claudeMarket, codexMarket] = await Promise.all(['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json'].map(json));
+  const [claude, codex, claudeMarket, codexMarket] = await Promise.all(['plugin/.claude-plugin/plugin.json', 'plugin/.codex-plugin/plugin.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json'].map(json));
   assert.equal(claude.version, VERSION);
   assert.equal(codex.version, VERSION);
   assert.deepEqual([claude.name, codex.name, claudeMarket.name, codexMarket.name], Array(4).fill('palatial'));
-  assert.equal(claudeMarket.plugins[0].source, './');
-  assert.equal(codexMarket.plugins[0].source.path, './');
+  assert.equal(claudeMarket.plugins[0].source, './plugin');
+  assert.equal(codexMarket.plugins[0].source.path, './plugin');
   assert.equal(codex.skills, './skills/');
-  const codexServer = (await json(codex.mcpServers.slice(2))).mcpServers.palatial;
+  const codexServer = (await json(path.join('plugin', codex.mcpServers))).mcpServers.palatial;
   assert.deepEqual(claude.mcpServers.palatial.args, ['${CLAUDE_PLUGIN_ROOT}/dist/palatial-agent.mjs', 'mcp']);
   assert.deepEqual(codexServer.args, ['dist/palatial-agent.mjs', 'mcp']);
   // Codex drops variables that are not named here, and a key set in the shell would not arrive.
   assert.ok(codexServer.env_vars.includes('PALATIAL_API_KEY'));
 });
 
-test('the bundled server starts without node_modules and tells a plugin user how to log in', async t => {
+test('an installed copy of the plugin folder works alone and tells its user how to log in', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'palatial-plugin-'));
+  // A client copies only this folder, so nothing outside it may be needed.
+  const installed = path.join(home, 'installed');
+  await cp(path.join(root, 'plugin'), installed, { recursive: true });
+  const guide = spawnSync(process.execPath, [path.join(installed, 'dist/palatial-agent.mjs'), 'guide', '--topic', 'scenes'], { encoding: 'utf8' });
+  assert.match(guide.stdout, /^# Scene generation/);
   t.after(() => rm(home, { recursive: true, force: true }));
   const client = new Client({ name: 'plugin', version: '1' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'dist/palatial-agent.mjs'), 'mcp'], env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, CLAUDE_CONFIG_DIR: home }, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(installed, 'dist/palatial-agent.mjs'), 'mcp'], env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, CLAUDE_CONFIG_DIR: home }, stderr: 'pipe' }));
   t.after(() => client.close());
   assert.equal(client.getServerVersion().version, VERSION);
   const result = await client.callTool({ name: 'palatial_check_connection', arguments: {} });
@@ -68,4 +74,19 @@ test('the connection check reports a rejected key as an error', async t => {
   const result = await client.callTool({ name: 'palatial_check_connection', arguments: {} });
   assert.equal(result.isError, true);
   assert.equal(result.structuredContent.code, 'API_KEY_INVALID');
+});
+
+test('the plugin folder has what the plugin directories require and no package install', async () => {
+  const files = await readdir(path.join(root, 'plugin'), { recursive: true });
+  // A package.json beside a lockfile makes Claude Code install npm packages with the plugin.
+  assert.ok(!files.some(file => /package(-lock)?\.json$|node_modules|\.DS_Store/.test(file)));
+  assert.ok(files.includes('LICENSE'));
+  const readme = await readFile(path.join(root, 'plugin/README.md'), 'utf8');
+  for (const part of ['## Privacy', 'https://palatial.cloud/privacy-policy', '~/.config/palatial-agent/credentials.json', 'dashboard.palatial.cloud']) assert.ok(readme.includes(part), part);
+  const codex = await json('plugin/.codex-plugin/plugin.json');
+  for (const icon of [codex.interface.logo, codex.interface.composerIcon, (await json('plugin/.claude-plugin/plugin.json')).icon]) {
+    const png = await readFile(path.join(root, 'plugin', icon));
+    const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    assert.ok(width === height && width >= 512 && width <= 2048);
+  }
 });

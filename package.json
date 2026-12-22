@@ -1,6 +1,6 @@
 {
   "name": "@palatial/agent-tools",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Palatial API client and MCP server for Codex CLI and Claude Code. Generate and download simulation assets from your terminal.",
   "type": "module",
   "bin": {
@@ -16,7 +16,7 @@
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
-    "skills/"
+    "plugin/skills/"
   ],
   "engines": {
     "node": ">=22"
@@ -26,7 +26,7 @@
     "test:package": "node test/current-package-smoke.mjs",
     "check": "node --check bin/palatial-agent.js && node --check src/client.js && node --check src/agent-sources.js && node --check src/agent-file-limits.js && node --check src/upload-progress.js && node --check src/mcp.js && node --check src/auth.js && node --check src/version.js && node --check src/update.js && node --check src/guide.js && node --check src/setup.js && node --check src/create-modes.js && node --check src/docs.js && node --check src/scenes.js && node --check src/auto-create.js && node --check src/input-guards.js && node --check src/agent-turn.js",
     "prepack": "npm run check && npm test",
-    "build:plugin": "esbuild bin/palatial-agent.js --bundle --platform=node --target=node22 --format=esm --legal-comments=eof --outfile=dist/palatial-agent.mjs --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\""
+    "build:plugin": "node scripts/build-plugin.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",

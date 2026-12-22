@@ -1,6 +1,6 @@
 {
   "name": "palatial",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
   "author": {
     "name": "Palatial",
@@ -36,6 +36,9 @@
     "defaultPrompt": [
       "Check that Palatial is connected",
       "Use Palatial to check the status of an asset. Read only, do not generate anything."
-    ]
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "supportURL": "https://docs.palatial.cloud/"
   }
 }

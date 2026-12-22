@@ -30,7 +30,7 @@ try {
   const guide = spawnSync(process.execPath, [cli, 'guide', '--topic', 'parameters'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(guide.status, 0, guide.stderr);
   assert.match(guide.stdout, /CAD source-frame rules/);
-  assert.match(await readFile(path.join(packageRoot, 'skills', 'palatial', 'SKILL.md'), 'utf8'), /Palatial asset generation/);
+  assert.match(await readFile(path.join(packageRoot, 'plugin', 'skills', 'palatial', 'SKILL.md'), 'utf8'), /Palatial asset generation/);
 
   const transport = new StdioClientTransport({
     command: process.execPath,

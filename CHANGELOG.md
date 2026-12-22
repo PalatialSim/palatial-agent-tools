@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26
+
+- The plugin now has a folder of its own, `plugin/`, with an icon and a README that says what it runs, sends and stores. Installing it no longer copies the package source or installs its npm dependencies. Update commands are unchanged.
+
 ## 0.1.25
 
 - Install Palatial as a plugin in Codex and Claude Code. Both use the same MCP server and skill, and need no global npm package. See the README for the commands.

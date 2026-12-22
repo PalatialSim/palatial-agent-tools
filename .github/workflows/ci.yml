@@ -23,7 +23,7 @@ jobs:
       - run: npm run test:package
       # Plugins run the committed bundle, so it must match the source it was built from.
       - if: runner.os == 'Linux'
-        run: npm run build:plugin && git diff --exit-code -- dist
+        run: npm run build:plugin && git diff --exit-code -- plugin/dist
   published-release-smoke:
     runs-on: ubuntu-latest
     steps:
