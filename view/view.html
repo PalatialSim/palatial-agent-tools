@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palatial 3D preview</title>
+<style>
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { color-scheme: dark; }
+body { margin: 0; background: #030303; color: #f4f4f2; font: 14px/1.45 "Host Grotesk", system-ui, sans-serif; }
+main { position: relative; height: 440px; }
+body[data-full="true"] main { height: 100vh; }
+canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+canvas:active { cursor: grabbing; }
+body:not([data-state="shown"]) canvas { visibility: hidden; }
+:focus-visible { outline: 2px solid #cbff36; outline-offset: -2px; }
+.top, .bottom { position: absolute; inset-inline: 16px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.top { top: 12px; }
+.bottom { bottom: 12px; }
+#name { margin: 0; flex: 1; min-width: 0; font: inherit; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button { height: 30px; padding: 0 11px; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: #161616; color: #b8b8b5; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; pointer-events: auto; }
+button:hover { border-color: #7a7a77; color: #f4f4f2; }
+#status { position: absolute; inset: 56px 16px; display: grid; place-content: center; margin: 0; color: #b8b8b5; text-align: center; overflow-wrap: anywhere; overflow: auto; font-variant-numeric: tabular-nums; }
+#note { margin: 0; color: #b8b8b5; font-size: 12px; }
+</style>
+</head>
+<body data-state="loading">
+<main>
+<canvas id="view" tabindex="0" role="img" aria-label="3D model. Drag or use the arrow keys to rotate it, and plus or minus to zoom."></canvas>
+<div class="top"><h1 id="name"></h1><button id="reset" type="button" hidden>Reset view</button><button id="open" type="button" hidden>Open in Palatial</button></div>
+<p id="status" role="status">Loading the model…</p>
+<div class="bottom"><p id="note" hidden>Colors are missing from this file, so the model is shown in gray.</p></div>
+</main>
+<script type="module">/*VIEW*/</script>
+</body>
+</html>

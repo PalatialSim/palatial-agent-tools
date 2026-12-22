@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28
+
+- See an asset in 3D inside the conversation. Ask "show me this asset" and `palatial_preview_asset` opens its finished model, which you can rotate and zoom. It is free and read-only, and works in clients that display MCP Apps, such as the Codex desktop app. Other clients get a link to the asset's page.
+
 ## 0.1.26
 
 - The plugin now has a folder of its own, `plugin/`, with an icon and a README that says what it runs, sends and stores. Installing it no longer copies the package source or installs its npm dependencies. Update commands are unchanged.
