@@ -9,6 +9,7 @@ import { isUnplaced, registerPreview } from '../src/preview.js';
 import { loadModel } from '../view/load.js';
 import { loadLibrary } from '../view/library.js';
 import { MAX_PAUSE_MS, POLL_MS, describe, follow } from '../view/follow.js';
+import { heightFor } from '../view/size.js';
 
 const ASSET = 'abcdef0123456789abcdef01';
 const STORAGE = 'https://storage.example.com/model.glb?signature=private';
@@ -343,6 +344,14 @@ test('progress is told in stage names, or in the words of the API without them',
   assert.equal(describe({ state: 'RUNNING', message: 'Processing' }), 'Processing');
   assert.equal(describe({ state: 'RUNNING', message: 'Processing shape-generation', step: 'Validating in Isaac Sim', stages }), 'Validating in Isaac Sim');
   assert.equal(describe({ state: 'QUEUED', message: 'Waiting for capacity', step: 'Validating in Isaac Sim' }), 'Waiting for capacity');
+});
+
+test('the page is low where the host limits its height, and roomy where it does not', () => {
+  assert.equal(heightFor({ width: 731, maxHeight: 5000 }), 280);
+  assert.equal(heightFor({ maxHeight: 200 }), 200);
+  assert.equal(heightFor({ maxHeight: undefined, maxWidth: 731 }), 440);
+  assert.equal(heightFor(undefined), 440);
+  assert.equal(heightFor({ width: 731, height: 600 }), 600);
 });
 
 // Two parts of a jointed model, as written before and after files carried the place of each part.

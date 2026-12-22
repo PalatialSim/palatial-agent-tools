@@ -9,7 +9,7 @@
 [hidden] { display: none !important; }
 html { color-scheme: dark; }
 body { margin: 0; background: #030303; color: #f4f4f2; font: 14px/1.45 "Host Grotesk", system-ui, sans-serif; }
-main { position: relative; height: 440px; }
+main { position: relative; height: var(--height, 280px); }
 body[data-full="true"] main { height: 100vh; }
 #stage { position: absolute; inset: 0; cursor: grab; }
 #stage:active { cursor: grabbing; }

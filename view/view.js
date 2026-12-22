@@ -2,6 +2,7 @@ import { App } from '@modelcontextprotocol/ext-apps/app-with-deps';
 import { loadModel } from './load.js';
 import { loadLibrary } from './library.js';
 import { describe, follow } from './follow.js';
+import { heightFor } from './size.js';
 
 const element = id => document.getElementById(id);
 const stage = element('stage');
@@ -22,7 +23,8 @@ function close() {
   element('reset').hidden = true;
 }
 
-const app = new App({ name: 'Palatial preview', version: '1' }, {});
+// The page reports its size once it knows the room it has. A first size that is too tall would be folded away.
+const app = new App({ name: 'Palatial preview', version: '1' }, {}, { autoResize: false });
 
 // The page's own link works wherever the client can open one; elsewhere the address is shown to copy.
 function fail(message) {
@@ -123,7 +125,10 @@ const pause = signal => ms => new Promise(done => {
   signal.addEventListener('abort', finish);
 });
 
-const fit = context => { document.body.dataset.full = String(context?.displayMode === 'fullscreen'); };
+const fit = context => {
+  document.body.dataset.full = String(context?.displayMode === 'fullscreen');
+  document.body.style.setProperty('--height', `${heightFor(context?.containerDimensions)}px`);
+};
 app.onhostcontextchanged = context => fit({ ...app.getHostContext(), ...context });
 app.onteardown = async () => { loading?.abort(); close(); return {}; };
 
@@ -147,4 +152,4 @@ stage.addEventListener('webglcontextlost', () => {
   fail('The 3D view was closed to free memory. Ask to show the asset again.');
 }, true);
 
-app.connect().then(() => fit(app.getHostContext()), error => say(`The preview could not start. ${error.message}`, { failed: true }));
+app.connect().then(() => { fit(app.getHostContext()); app.setupSizeChangedNotifications(); }, error => say(`The preview could not start. ${error.message}`, { failed: true }));
