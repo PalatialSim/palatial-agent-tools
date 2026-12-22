@@ -2,7 +2,7 @@
 
 ## 0.1.30-dev.0
 
-- `create()` and the CLI `create` take local inputs up to 1 GiB (videos stay at 300 MiB), up from 256 MiB. When the files of one request add up to more than 90 MB, the largest fields go to Palatial storage first through `/uploads` (32 MiB parts sent four at a time straight to object storage, each failed part retried on its own with a freshly signed URL, then completed and verified by SHA-256) and the request names them in `upload_ids`; smaller fields stay inline as before. No storage URL is returned or logged. Needs a backend whose create routes accept `upload_ids`.
+- `create()` and the CLI `create` take local inputs up to 400 MiB per request in total, the create routes' cap (videos stay at 300 MiB), up from 256 MiB per file. When the files of one request add up to more than 90 MB, the largest fields go to Palatial storage first through `/uploads` (32 MiB parts sent four at a time straight to object storage, each failed part retried on its own with a freshly signed URL, then completed and verified by SHA-256) and the request names them in `upload_ids`; smaller fields stay inline as before. No storage URL is returned or logged. Needs a backend whose create routes accept `upload_ids`.
 
 ## 0.1.29-dev.0
 

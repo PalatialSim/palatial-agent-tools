@@ -97,7 +97,7 @@ test('a create over the inline budget sends the large file by upload_id and the 
   assert.ok(!JSON.stringify(result).includes('X-Amz-Signature'));
 });
 
-test('files under the inline budget stay inline; caps follow the server (1 GiB, video 300 MiB)', async t => {
+test('files under the inline budget stay inline; caps follow the server (400 MiB per request, video 300 MiB)', async t => {
   let calls = 0, createBody;
   const { dir, client } = await fixture(t, async (_url, init) => { calls++; createBody = init.body; return json({ id: 'asset-inline' }, 201); });
   const mesh = await sparse(dir, 'medium.glb', 80 * 1000 * 1000);
@@ -105,8 +105,11 @@ test('files under the inline budget stay inline; caps follow the server (1 GiB, 
   assert.equal(calls, 1);
   assert.equal(createBody.get('mesh').size, 80 * 1000 * 1000);
   assert.equal(createBody.has('upload_ids'), false);
-  const tooBig = await sparse(dir, 'huge.glb', 1024 ** 3 + 1);
-  await assert.rejects(client.create({ source: 'cad', name: 'Huge mesh', description: 'A part', mesh_path: tooBig, units: 'm', up_direction: 'z' }), /at most 1 GiB/);
+  const tooBig = await sparse(dir, 'huge.glb', 400 * MiB + 1);
+  await assert.rejects(client.create({ source: 'cad', name: 'Huge mesh', description: 'A part', mesh_path: tooBig, units: 'm', up_direction: 'z' }), /at most 400 MiB/);
+  const nearCap = await sparse(dir, 'near.glb', 390 * MiB);
+  const datasheet = await sparse(dir, 'sheet.pdf', 20 * MiB);
+  await assert.rejects(client.create({ source: 'cad', name: 'Two inputs', description: 'A part', mesh_path: nearCap, datasheet_path: datasheet, units: 'm', up_direction: 'z' }), /400 MiB of files in total/);
   const video = await sparse(dir, 'clip.mp4', 300 * MiB + 1);
   const photo = path.join(dir, 'p.png'); await writeFile(photo, 'png');
   await assert.rejects(client.create({ source: 'image', mode: 'parametric', effort: 'mad_max', name: 'Video item', description: 'A thing', image_path: photo, video_path: video }), /at most 300 MiB/);

@@ -183,8 +183,9 @@ export function mcpCreateInput(input) {
   return p;
 }
 
-/** Create inputs other than a product video: the server keeps at least 1 GiB for every upload purpose. */
-export const createFileMaxBytes = 1024 ** 3;
+/** One create input other than a product video, and all files of one create request (inline and uploaded). */
+export const createFileMaxBytes = 400 * 1024 ** 2;
+export const createRequestMaxBytes = 400 * 1024 ** 2;
 const uploadPurpose = field => field === 'reference_mesh' ? 'reference-mesh' : 'asset-input';
 /** Fields that take several files: their upload ids are always sent as a list. */
 const repeatedFields = new Set(['file', 'files']);
@@ -629,7 +630,7 @@ export class PalatialClient {
         if (kind === 'any' && !['.png', '.jpg', '.jpeg', '.webp', '.pdf'].includes(ext) && !MODEL_EXTENSIONS.has(ext)) throw new Error(`${path.basename(absolute)} is not a supported input: use a PNG/JPEG/WebP photo, a 3D file, or a PDF.`);
         const info = await stat(absolute);
         const maxBytes = kind === 'video' ? agentVideoMaxBytes : createFileMaxBytes;
-        if (!info.isFile() || info.size === 0 || info.size > maxBytes) throw new Error(`Input must be a nonempty regular file of at most ${kind === 'video' ? '300 MiB' : '1 GiB'}.`);
+        if (!info.isFile() || info.size === 0 || info.size > maxBytes) throw new Error(`Input must be a nonempty regular file of at most ${kind === 'video' ? '300 MiB' : '400 MiB'}.`);
         const type = ext === '.png' ? 'image/png' : ['.jpg', '.jpeg'].includes(ext) ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : ext === '.pdf' ? 'application/pdf' : ext === '.mp4' ? 'video/mp4' : ext === '.mov' ? 'video/quicktime' : 'application/octet-stream';
         inputs.push({ field, absolute, type, size: info.size });
       };
@@ -654,6 +655,7 @@ export class PalatialClient {
       // named by upload_id in the same field; the rest stay inline, as before.
       // A field is sent one way: inline, or every file of it by upload. Largest fields go first.
       let inlineBytes = inputs.reduce((sum, input) => sum + input.size, 0);
+      if (inlineBytes > createRequestMaxBytes) throw new Error('One create request takes at most 400 MiB of files in total.');
       const fieldBytes = new Map();
       for (const input of inputs) fieldBytes.set(input.field, (fieldBytes.get(input.field) ?? 0) + input.size);
       for (const [field, bytes] of [...fieldBytes].sort((a, b) => b[1] - a[1])) {
