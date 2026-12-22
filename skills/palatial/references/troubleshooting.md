@@ -1,5 +1,9 @@
 # When something goes wrong
 
+In a coding agent, use the MCP tool `palatial_agent`.
+Pass `asset_id` with a message to ask about, change, repair, stop or download an existing asset, and poll the returned `id` with `turn_id` alone.
+The `palatial-agent` commands below run in a terminal and read or change the same assets.
+
 ## A create call errored
 
 For a generation-start rejection, look for `tokens.required`. Report the route
@@ -26,7 +30,7 @@ retry safe.
 
 ## The job failed
 
-`palatial_get_asset` reports `PROCESSING_FAILED` and includes
+`palatial-agent status --asset-id ID` reports `PROCESSING_FAILED` and includes
 `failure_guidance` with the failed stage.
 
 - Keep the top-level `asset_id` from the response as the canonical ID. Do not
@@ -34,8 +38,8 @@ retry safe.
 - Stop polling. A terminal failure does not become ready later.
 - A failed validation stage does not always mean nothing was produced. Do not
   request a partial export automatically. Ask the user first; after confirmation,
-  call `palatial_download_asset` once with
-  `allow_failed_export: true`, then label any package partial or unvalidated and
+  run `palatial-agent download` once with
+  `--allow-failed-export`, then label any package partial or unvalidated and
   name the stage that failed.
 - Only successfully completed stages are charged; failed stages are not charged.
   Reprocessing uses per-stage completion billing and needs the user's
@@ -68,19 +72,19 @@ report `billing_guidance`, the shared balance, and the asset ID. Running stages
 can complete after the balance reaches zero and leave debt. A payment started
 is not yet a posted credit. When credit posts, it offsets debt first; once the
 net balance is above zero, the server automatically resumes the same asset.
-Use `palatial_get_asset` to observe it and `palatial_get_pipeline_progress` to
-inspect the stage. Do not call create, variant, or reprocess as a resume action,
+Read `status_view` from `palatial-agent status` for the state and stage.
+Do not create, make a Variant or reprocess as a resume action,
 and do not start checkout automatically. Recommended balances of 10 or 20 tokens
 are advisory, not required top-up amounts.
 
-For any other pause reason, inspect it with `palatial_get_pipeline_progress`
-and report the actual reason rather than assuming it needs a top-up. A negative
+For any other pause reason, report `billing.pauseReason` and `status_view.message`
+as returned rather than assuming it needs a top-up. A negative
 balance alone does not mean a running stage is paused.
 
 ## The user wants another asset built the same way
 
-Read `generation_route` from `palatial_get_asset` (or `generationAgent` from
-the full record). `diffusion` and `parametric` map straight to `shape_model`.
+Read `generation_route` from `palatial-agent status` (or `generationAgent` in
+`details`). `diffusion` and `parametric` map straight to `shape_model`.
 `mad_max` maps to `shape_model: parametric` plus `effort: mad_max`. Do not send
 the record's `parameters` block back as a create request: it contains
 server-owned progress fields that the API rejects or ignores, and a `shape_model` of
@@ -88,9 +92,10 @@ server-owned progress fields that the API rejects or ignores, and a `shape_model
 
 ## The user wants a change to a finished asset
 
-Two different tools, and the difference matters.
+Two different results, and the difference matters. With `palatial_agent`, say in
+the message which one the user wants.
 
-| | `palatial_create_variant` | `palatial_reprocess_asset` |
+| | Variant | Reprocess |
 | --- | --- | --- |
 | Produces | A new independent asset with its own ID | A new run on the same asset |
 | Source asset | Preserved | Current outputs **replaced** by in-place reprocessing |
@@ -106,11 +111,11 @@ Send it in `feedback` (up to 4,000 characters), with `from` and the chosen
 `sourceRunId`. Set `mode: "auto"` for downstream work and validation. Preserve the
 source identity and report a missing checkpoint as unavailable; a new generation
 requires separate authorization. `destination: "variant"` is not supported by
-reprocess; independent versions use `palatial_create_variant`.
+reprocess; ask `palatial_agent` for a Variant to get an independent version.
 
 A researching job (`effort: mad_max`, or a create with a video) can fail or be
-stopped in its model build, its delivery or its completion. Call
-`palatial_reprocess_asset` without `from` and the same asset retries that work
+stopped in its model build, its delivery or its completion. Run
+`palatial-agent reprocess` with an empty request (`{}`) and the same asset retries that work
 the same way as the Dashboard retry. There is no fixed price: a retry needs a
 positive token balance, each completed step is charged, and it pauses when tokens
 run out and resumes after a top-up. A new asset has its own start minimum, which
@@ -121,7 +126,7 @@ instead.
 
 ## Media is pending, unavailable, or missing
 
-Read `details.media` from `palatial_get_asset` before downloading. It reports
+Read `details.media` from `palatial-agent status` before downloading. It reports
 `mesh`, `texture`, and `export` separately. `available` includes an API `href`,
 not a signed URL. `pending` with `MEDIA_NOT_READY` means poll the same asset;
 a billing or input pause may need action. `unavailable` with
@@ -151,8 +156,7 @@ retry a failed download. Tell the user what happened and let them decide.
 A first export requires a positive shared net balance. A previous server export
 remains downloadable at zero or negative balance only while the server exposes
 an `export.key`, including during a later paused run. `export.status: READY`
-alone is not sufficient; let `palatial_download_asset` reach the server to
-check it.
+alone is not sufficient; let the download reach the server to check it.
 
 If the output directory already holds a file for that asset, the client refuses
 rather than overwriting. Use a new directory. When a previous download and its
@@ -163,10 +167,11 @@ file without downloading it again.
 
 | What you see | What it means |
 | --- | --- |
-| Not authenticated | No key. The user runs `palatial-agent login` in a terminal, or sets `PALATIAL_API_KEY` in the environment that starts the coding agent. |
+| Not authenticated | No key reached the tools. The user runs `palatial-agent login` in a terminal; the saved key works in every client. Codex does not pass `PALATIAL_API_KEY` from the shell to MCP servers. |
 | Invalid or expired API key | The key was rejected. The user checks it in the Palatial dashboard. |
 | Generation-start `insufficient_tokens` | Read `tokens.required`, `tokens.balance` and `tokens.shortfall`. Nothing was created; add enough tokens to meet the route minimum, then submit once. |
 | Paused-run `insufficient_credits` | The shared organization/workspace net balance must be above zero. Report the numeric balance when returned. Credit-paused jobs resume on the same asset after enough credit posts to cover debt and leave a positive balance. |
+| Access denied (`ASSET_SCOPE_DENIED`) | The asset ID is mistyped, or belongs to a workspace this key cannot read. Use a key created in the asset's workspace. |
 | Access denied or insufficient credits | A legacy response without a specific billing code. The user checks workspace permissions and balance in the dashboard. |
 | Asset or workspace not found | Usually a mistyped asset ID, or a key scoped to a different workspace. |
 | Request conflicts with asset state | The asset is not in a state that allows this, for example requesting a first export before outputs are ready. |
@@ -183,7 +188,7 @@ An MCP process already running keeps its old version until the client restarts.
 ## INIT while research has already failed
 
 Mad Max and video builds have a native research/build job before the Queue
-starts. get_asset (for INIT) and get_asset_details include its generation_job.
+starts. While the asset says INIT, `palatial-agent status` includes its generation_job.
 Check that job separately: failed does not become success because the asset
 still says INIT. Report its error, message and both IDs; a missing job response
 means unavailable, not running or successful. A question or automation.blocked
@@ -196,7 +201,7 @@ without user authorization.
 
 ## An Agent interaction is pending or its submission is uncertain
 
-Poll `palatial_get_agent_turn` with the receipt's `id`. A completed turn means
+Poll `palatial_agent` with the receipt's `id` as `turn_id`. A completed turn means
 that interaction finished; inspect its reply, question, references, confirmation
 and media before deciding the next step. It does not mean generation completed.
 If submission timed out, preserve the same explicit or saved `request_id` and

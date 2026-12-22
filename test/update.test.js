@@ -11,7 +11,7 @@ async function fixture(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return { cacheFile: path.join(dir, 'update.json'), current: '0.1.0', now: 100000000 };
 }
-const release = tag => new Response(JSON.stringify({ tag_name: tag }), { headers: { 'Content-Type': 'application/json' } });
+const release = tag => new Response(null, { status: 302, headers: { Location: `https://github.com/PalatialSim/palatial-agent-tools/releases/tag/${tag}` } });
 
 test('release comparison handles numeric order, equality and downgrades', () => {
   assert.equal(isNewer('0.10.0', '0.9.0'), true);
@@ -39,6 +39,21 @@ test('offline, malformed, and failed release lookups return unknown, never up-to
   const cached = await checkForUpdate({ ...options, fetchImpl: () => { throw new Error('must not fetch'); } });
   assert.equal(cached.cached, true);
   assert.equal(cached.status, 'unavailable');
+});
+
+test('the release lookup reads the public redirect, not the rate-limited API, and trusts only this repository', async t => {
+  const options = await fixture(t);
+  const report = await checkForUpdate({ ...options, force: true, fetchImpl: async (url, init) => {
+    assert.equal(url, 'https://github.com/PalatialSim/palatial-agent-tools/releases/latest');
+    assert.equal(init.redirect, 'manual');
+    return release('v0.2.0');
+  } });
+  assert.equal(report.latest, '0.2.0');
+  for (const response of [
+    new Response(null, { status: 302, headers: { Location: 'https://example.com/releases/tag/v9.0.0' } }),
+    new Response(null, { status: 302, headers: { Location: 'https://github.com/PalatialSim/palatial-agent-tools/releases' } }),
+    new Response('ok'),
+  ]) assert.equal((await checkForUpdate({ ...options, force: true, fetchImpl: async () => response })).available, null);
 });
 
 test('corrupt cache refreshes, disabled checks avoid network, unwritable cache preserves result', async t => {

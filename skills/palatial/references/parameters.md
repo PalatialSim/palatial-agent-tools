@@ -1,8 +1,9 @@
-# palatial_create_asset parameters
+# Create request parameters
 
-MCP create arguments and their refusal rules. Text/image requests require
-mode. The MCP omits shape_model, texture_model, body_type, newton_solver,
-auto_scale and replace_glass; body_type and newton_solver are deprecated and
+Fields of a `palatial-agent create --request asset.json` file and their refusal rules.
+The MCP tool `palatial_agent` takes a plain message and none of these fields.
+Text/image requests should name a `mode`. The older shape_model, texture_model, body_type, newton_solver,
+auto_scale and replace_glass fields are not listed here; body_type and newton_solver are deprecated and
 ignored. Every build is simulated after it is made, and that step decides which
 parts are rigid, which deform and which are jointed, from the description and
 photos. The CLI/API client keeps older flat request files compatible. Defaults come from the API when omitted.
@@ -13,7 +14,7 @@ and an omitted field is safer than a guessed one.
 ## Current generation contract
 
 Check [Using the API](https://docs.palatial.cloud/integrations/api/) for current
-rules. `palatial_check_docs` compares the live docs with the last successful
+rules. `palatial-agent docs` compares the live docs with the last successful
 snapshot; read changed pages before using affected settings.
 
 | Field | Values | Default | Sources | Notes |
@@ -57,9 +58,9 @@ without research is refused (`CREATE_PRODUCT_RESEARCH_UNSUPPORTED`).
 A refused request sends no generation from this client.
 
 The build fields below use flat names for CAD. With text/image mode, use
-the corresponding allowed setting in parameters. Diffusion/Low collision auto
-is an MCP alias that omits the API override, currently selecting medium. The
-raw API does not yet accept the string auto. Mad Max chooses proxies itself;
+the corresponding allowed setting in parameters. Omit collision_quality on
+Diffusion/Low to use the default, currently medium; the string `auto` is refused.
+Mad Max chooses proxies itself;
 it takes no collision setting. SDF is an explicit choice, not the default.
 Higher hull quality trades more detail for collision computation; it does not
 guarantee better simulator behaviour. Automatic selection does not guarantee
@@ -120,7 +121,7 @@ PNG, JPEG, or WebP; datasheets must be PDF.
 | `create_articulation` | boolean | `false` | all | Create joints for moving parts such as doors, drawers, or wheels. Turn on only when the user needs the object to move. |
 | `enable_parts_segmentation` | boolean | `true` | all | Split the object into separate rigid parts. Set `false` for one solid rigid mesh. |
 | `run_simulation` | boolean | `true` | all | Run physics validation after the build. |
-| `collision_quality` | `auto`, `low`, `medium`, `high`, `sdf` | `auto` (currently medium) | all | Prefer auto or omission. medium/high use authored hulls; low delegates convex decomposition to the target simulator; sdf requests signed-distance fields. Mad Max accepts no override. |
+| `collision_quality` | `low`, `medium`, `high`, `x_high`, `sdf` | `medium` | all | Prefer omission. medium/high use authored hulls; low delegates convex decomposition to the target simulator; sdf requests signed-distance fields. Mad Max accepts no override. |
 | `mesh_quality` | `low`, `medium`, `high` | `high`; `medium` when parts segmentation is off and articulation is not requested | `text`, `image` | Generation quality. **Rejected for CAD**, which starts from a mesh the user supplied. |
 | `repair_mesh` | boolean | `true` | all | Close holes and fix bad geometry after generation. |
 
@@ -257,7 +258,7 @@ The client checks these before spending anything and names the refused rule.
   then follow the file-format rules above.
 - `effort` requires Parametric mode on text or image requests.
 - `product_research: specs_only` or `off` requires Mad Max, `mode: parametric` at Low effort, or a video, with uploaded photos or video (`off` on Low is the direct build and needs none).
-- The MCP accepts no shape_model or texture_model. Select mode and effort.
+- Select mode and effort rather than the older shape_model or texture_model.
 - The legacy `reconstruct` field is ignored by the current Queue. The client
   rejects it with `effort: mad_max`; omit it on all new requests.
 - `apply_textures: true` on CAD requires `image_path`.
@@ -267,8 +268,8 @@ The client checks these before spending anything and names the refused rule.
   `regenerate_parts: true`, because they ask for opposite things.
 - `keep_existing_textures` and `physics_validation_only` are rejected alongside
   `apply_textures: true`, for the same reason.
-- body_type, newton_solver, auto_scale, replace_glass and collision_quality:
-  x_high are outside the MCP surface; older CLI files stay compatible.
+- Older request files with body_type, newton_solver, auto_scale or replace_glass
+  stay compatible; do not add them to new requests.
 - OBJ, GLTF, STL, PLY, and FBX reject explicit requests to keep authored
   appearance. With a reference image, they also reject `apply_textures: false`.
   GLB is accepted for inspection; the API may reject it if no bound embedded

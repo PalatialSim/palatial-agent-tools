@@ -71,9 +71,15 @@ test('tampered snapshots reset the baseline instead of accepting unverified hash
   assert.equal((await checkDocs(options)).status, 'baseline_created');
 });
 
+test('a page as large as the live API reference is still read', async t => {
+  const { state, options } = await fixture(t);
+  state.noise = 'x'.repeat(400 * 1024);
+  assert.equal((await checkDocs(options)).status, 'baseline_created');
+});
+
 test('foreign sitemap URLs, oversized responses and missing articles are not stored as docs', async t => {
   const { options } = await fixture(t);
-  for (const body of ['<urlset><loc>https://another.example/private</loc></urlset>', 'x'.repeat(512 * 1024 + 1)]) {
+  for (const body of ['<urlset><loc>https://another.example/private</loc></urlset>', 'x'.repeat(4 * 1024 * 1024 + 1)]) {
     const report = await checkDocs({ ...options, fetchImpl: async () => new Response(body) });
     assert.equal(report.status, 'unavailable'); assert.equal(report.changed, null);
   }

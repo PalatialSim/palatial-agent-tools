@@ -213,7 +213,7 @@ test('compatibility recipes retain dryRun and replay while MCP overview uses uni
   assert.doesNotMatch(overview.text, /palatial_create_auto/);
   for (const topic of ['recipes']) {
     const guide = await readGuide(topic);
-    assert.match(guide.text, /palatial_create_auto/);
+    assert.match(guide.text, /palatial-agent create --request/);
     assert.match(guide.text, /dryRun/);
     assert.match(guide.text, /request_id/);
     assert.match(guide.text, /same|identical/);
