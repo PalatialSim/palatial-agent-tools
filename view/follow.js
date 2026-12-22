@@ -8,20 +8,27 @@ const GIVE_UP_AFTER = 8;
 export async function follow(first, { read, show, report, wait, signal }) {
   let status = first;
   let shown;
+  // Models that cannot be shown correctly, which a later stage may still replace.
+  let refused;
   let failures = 0;
   for (let known = true; ; known = false) {
     try {
       if (!known) status = await read();
       if (signal.aborted) return;
       report(status, Boolean(shown));
-      if (status.model && status.model !== shown) {
-        await show(status);
+      if (status.model && status.model !== shown && status.model !== refused?.model) {
+        try { await show(status); } catch (error) {
+          if (!error.unavailable || signal.aborted) throw error;
+          refused = { model: status.model, reason: error.message };
+        }
         if (signal.aborted) return;
-        shown = status.model;
-        report(status, true);
+        if (status.model !== refused?.model) {
+          shown = status.model;
+          report(status, true);
+        }
       }
       failures = 0;
-      if (!status.live) return { ...status, shown: Boolean(shown) };
+      if (!status.live) return { ...status, shown: Boolean(shown), reason: refused?.reason ?? status.unavailable };
       if (known) continue;
     } catch (error) {
       if (signal.aborted) return;

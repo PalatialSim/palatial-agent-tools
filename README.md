@@ -75,6 +75,7 @@ While an asset is being built, the preview shows which stage it is at, and shows
 - It needs a client that displays MCP Apps, such as the Codex desktop app. Codex CLI and Claude Code in a terminal show a link to the asset's page instead.
 - It shows the model only. Joints, simulation and editing stay in the dashboard and `palatial_agent`.
 - The 3D viewer is the dashboard's own, loaded from the site the plugin connects to. Where a client or an organization blocks it, the preview shows a link to the asset's page instead.
+- Some assets with joints from before September 2026 have a model file that does not say where the parts belong. The preview does not draw those; it says so and links to the asset's page.
 - Models up to 200 MiB are supported. Scenes have no preview.
 
 ## Archive, unarchive and retry export

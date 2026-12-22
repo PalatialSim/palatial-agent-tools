@@ -36,6 +36,21 @@ async function readStatus(client, assetId) {
   return { state, message, live, ...(stages.length ? { stages } : {}), ...(model ? { model } : {}) };
 }
 
+// A model whose file cannot be shown correctly. `unavailable` is told to the user and to the page.
+class UnavailableModel extends Error {}
+const UNPLACED = "This model's file does not say where its parts belong, so it would look wrong here. Open it in Palatial to see it assembled.";
+
+const UNIT = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+const moved = node => Object.entries(UNIT).some(([key, unit]) => node[key]?.some((value, index) => value !== unit[index]));
+
+// A model with joints keeps each part's points relative to its own joint, and its nodes put the parts together.
+// Older files lack those positions, and nothing else in them gives the parts a place. A model without joints
+// has its positions in the points themselves.
+export function isUnplaced(link, { nodes = [] }) {
+  const jointed = new URL(link).pathname.split('/').includes('articulation');
+  return jointed && nodes.filter(node => node.mesh !== undefined).length > 1 && !nodes.some(moved);
+}
+
 // Starts the download and answers once its size and format are known, so a large model does not hold the
 // tool call. read() waits for the bytes it is asked for.
 async function openModel(client, assetId, maxBytes, stallMs) {
@@ -103,8 +118,16 @@ async function openModel(client, assetId, maxBytes, stallMs) {
   })();
   finished.catch(() => {});
   if (!total) await finished;
-  await until(4);
-  if (bytes.subarray(0, 4).toString('latin1') !== 'glTF') { abort.abort(); throw new Error('This model is not in a format the preview can show.'); }
+  // The description of the parts comes first in the file, before their points and pictures.
+  await until(20);
+  const end = bytes.length < 20 ? Infinity : 20 + bytes.readUInt32LE(12);
+  let scene;
+  if (bytes.subarray(0, 4).toString('latin1') === 'glTF' && end <= total) {
+    await until(end);
+    try { scene = JSON.parse(bytes.subarray(20, end).toString()); } catch {}
+  }
+  if (!scene) { abort.abort(); throw new Error('This model is not in a format the preview can show.'); }
+  if (isUnplaced(mesh.downloadUrl, scene)) { abort.abort(); throw new UnavailableModel(UNPLACED); }
   const { upAxis } = mesh.coordinateSystem ?? {};
   return {
     key: keyOf(mesh.downloadUrl),
@@ -166,21 +189,25 @@ export function registerPreview(server, client, run, { maxBytes = MAX_MODEL_BYTE
     return { contents: [{ uri: PREVIEW_URI, mimeType: PREVIEW_MIME, text: view, _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [site] } } } }] };
   });
   server.registerTool('palatial_preview_asset', {
-    description: 'Show the 3D model of an existing Palatial asset in the conversation, where the user can rotate and zoom it. Free and read-only. Use it when the user asks to see, show or look at an asset, and once after a build has started: while an asset is being built, the preview follows its progress by itself and shows the model as soon as its colors are ready, so one call is enough. It shows the model only: it does not run a simulation, move joints or edit. Returns name and viewer_url; clients that cannot display it show the text, so give the user viewer_url there. live is true while the asset is still being built. Scenes are not supported.',
+    description: 'Show the 3D model of an existing Palatial asset in the conversation, where the user can rotate and zoom it. Free and read-only. Use it when the user asks to see, show or look at an asset, and once after a build has started: while an asset is being built, the preview follows its progress by itself and shows the model as soon as its colors are ready, so one call is enough. It shows the model only: it does not run a simulation, move joints or edit. Returns name and viewer_url; clients that cannot display it show the text, so give the user viewer_url there. live is true while the asset is still being built. unavailable says why a model is not shown: tell the user and give viewer_url. Scenes are not supported.',
     inputSchema: z.object({ asset_id: assetId }).strict(),
     annotations: { title: 'Show an asset in 3D', ...annotations },
     _meta: { ui: { resourceUri: PREVIEW_URI, visibility: ['model'] } }
   }, ({ asset_id }) => run(async () => {
     const viewer_url = await viewerUrl(asset_id);
+    let name;
+    let status;
     try {
       const c = await client();
       // Without a status the model itself says whether it can be shown.
-      const [asset, status] = await Promise.all([c.request(`assets/${asset_id}`), readStatus(c, asset_id).catch(() => ({}))]);
-      const name = typeof asset?.name === 'string' && asset.name.trim() ? asset.name.trim().slice(0, 200) : 'Palatial asset';
+      const [asset, state] = await Promise.all([c.request(`assets/${asset_id}`), readStatus(c, asset_id).catch(() => ({}))]);
+      status = state;
+      name = typeof asset?.name === 'string' && asset.name.trim() ? asset.name.trim().slice(0, 200) : 'Palatial asset';
       if (status.live && !status.model) return { asset_id, name, viewer_url, ...status };
       const { key, total } = await model(asset_id, status.model);
       return { asset_id, name, viewer_url, model_bytes: total, ...status, model: key };
     } catch (error) {
+      if (error instanceof UnavailableModel) return { asset_id, name, viewer_url, ...status, model: undefined, unavailable: error.message };
       // A page the key cannot read is no help.
       if (error instanceof Error && !error.toJSON && ![401, 403].includes(error.status)) error.message += ` The asset's page is ${viewer_url}`;
       throw error;
@@ -199,8 +226,13 @@ export function registerPreview(server, client, run, { maxBytes = MAX_MODEL_BYTE
     _meta: { ui: { resourceUri: PREVIEW_URI, visibility: ['app'] } }
   }, async ({ asset_id, model: wanted, offset, length }) => {
     const result = await run(async () => {
-      const { about, read } = await model(asset_id, wanted);
-      return { ...about, data: (await read(offset, length)).toString('base64') };
+      try {
+        const { about, read } = await model(asset_id, wanted);
+        return { ...about, data: (await read(offset, length)).toString('base64') };
+      } catch (error) {
+        if (error instanceof UnavailableModel) return { unavailable: error.message };
+        throw error;
+      }
     });
     // The bytes travel once, not again as text.
     return result.isError ? result : { ...result, content: [{ type: 'text', text: 'Model data for the preview.' }] };

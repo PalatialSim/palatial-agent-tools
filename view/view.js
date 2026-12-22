@@ -52,8 +52,11 @@ app.ontoolresult = async result => {
     signal.throwIfAborted();
     const answer = await app.callServerTool({ name, arguments: { asset_id: info.asset_id, ...args } });
     if (answer.isError) throw new Error(answer.content?.[0]?.text || 'The model could not be read.');
+    const { unavailable } = answer.structuredContent;
+    if (unavailable) throw Object.assign(new Error(unavailable), { unavailable: true });
     return answer.structuredContent;
   };
+  if (info.unavailable && !info.live) return fail(info.unavailable);
   try {
     const last = await follow({ ...info }, {
       signal,
@@ -61,14 +64,14 @@ app.ontoolresult = async result => {
       show: status => showModel(status, call, signal),
       report: (status, shown) => {
         if (shown) { say(''); note(status.live ? describe(status) : ''); }
-        else if (!status.model) say(`${describe(status)}\n\nThe model appears here once its colors are ready.`);
+        else if (!status.model || status.live) say(`${describe(status)}\n\nThe model appears here once its colors are ready.`);
       },
       wait: pause(signal)
     });
     if (!last) return;
     if (last.state === 'FAILED' || last.state === 'CANCELED') {
       if (last.shown) note(last.message); else fail(last.message);
-    } else if (!last.shown) fail('This asset has no model to show.');
+    } else if (!last.shown) fail(last.reason ?? 'This asset has no model to show.');
   } catch (error) {
     if (signal.aborted) return;
     if (error.shown && viewer) return note('Live updates stopped. Ask to show the asset again.');

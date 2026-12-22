@@ -10,7 +10,7 @@ export async function loadModel(readPart, { onProgress = () => {}, sizes = PART_
       try { return await readAll(readPart, size, parallel, onProgress); }
       catch (error) { failure = error; if (!error.changed) break; }
     }
-    if (failure.changed) break;
+    if (failure.changed || failure.unavailable) break;
   }
   throw failure;
 }

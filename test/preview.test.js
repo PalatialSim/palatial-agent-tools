@@ -5,14 +5,23 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { PalatialClient } from '../src/client.js';
 import { createServer } from '../src/mcp.js';
-import { registerPreview } from '../src/preview.js';
+import { isUnplaced, registerPreview } from '../src/preview.js';
 import { loadModel } from '../view/load.js';
 import { loadLibrary } from '../view/library.js';
 import { MAX_PAUSE_MS, POLL_MS, describe, follow } from '../view/follow.js';
 
 const ASSET = 'abcdef0123456789abcdef01';
 const STORAGE = 'https://storage.example.com/model.glb?signature=private';
-const glb = (size, fill = 1) => Buffer.concat([Buffer.from('glTF'), Buffer.alloc(size - 4, fill)]);
+const glb = (size, fill = 1, scene = {}) => {
+  const text = Buffer.from(JSON.stringify(scene));
+  const head = Buffer.alloc(20);
+  head.write('glTF');
+  head.writeUInt32LE(2, 4);
+  head.writeUInt32LE(size, 8);
+  head.writeUInt32LE(text.length, 12);
+  head.write('JSON', 16);
+  return Buffer.concat([head, text, Buffer.alloc(size - 20 - text.length, fill)]);
+};
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 const stored = bytes => new Response(bytes, { headers: { 'Content-Length': String(bytes.length), ETag: '"model-1"' } });
@@ -255,7 +264,7 @@ test('a page that asks for a newer model gets its bytes, not those kept from the
   const now = { state: 'RUNNING', mesh: 'texture.glb', file: glb(2000, 1) };
   const api = building(now);
   const client = await connect(t, createServer({ clientFactory: async () => api.client }));
-  const read = async model => (await client.callTool({ name: 'palatial_preview_part', arguments: { asset_id: ASSET, model, offset: 0, length: 5 } })).structuredContent.data;
+  const read = async model => (await client.callTool({ name: 'palatial_preview_part', arguments: { asset_id: ASSET, model, offset: 1990, length: 5 } })).structuredContent.data;
   const before = await read((await show(client)).structuredContent.model);
   Object.assign(now, { mesh: 'jointed.glb', file: glb(2000, 2) });
   const { model } = (await status(client)).structuredContent;
@@ -324,4 +333,41 @@ test('progress is told in stage names, or in the words of the API without them',
   assert.equal(describe({ state: 'RUNNING', message: 'Processing texture', stages }), 'Building: Texture (1 of 3 stages done)');
   assert.equal(describe({ state: 'QUEUED', message: 'Waiting for capacity', stages }), 'Waiting for capacity');
   assert.equal(describe({ state: 'RUNNING', message: 'Processing' }), 'Processing');
+});
+
+// Two parts of a jointed model, as written before and after files carried the place of each part.
+const parts = place => ({ nodes: [{ name: 'body', mesh: 0 }, { name: 'door', mesh: 1, ...place }] });
+const UNIT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+test('only a jointed model of several parts without any place for them is unplaced', () => {
+  const jointed = 'https://storage.example.com/run/articulation/textured_parts.glb?signature=1';
+  assert.equal(isUnplaced(jointed, parts()), true);
+  assert.equal(isUnplaced(jointed, parts({ translation: [0, 0, 0], matrix: UNIT })), true);
+  for (const place of [{ translation: [0, 0.2, 0] }, { matrix: [...UNIT.slice(0, 12), 0, 0.2, 0, 1] }, { rotation: [0.7071, 0, 0, 0.7071] }]) assert.equal(isUnplaced(jointed, parts(place)), false);
+  assert.equal(isUnplaced(jointed, { nodes: [{ mesh: 0 }] }), false);
+  assert.equal(isUnplaced(jointed, {}), false);
+  assert.equal(isUnplaced('https://storage.example.com/run/parts/articulation.glb', parts()), false);
+});
+
+test('a model whose parts have no place is not shown: the agent and the page get the reason and the link', async t => {
+  const now = { state: 'COMPLETE', mesh: 'articulation/textured_parts.glb', file: glb(2000, 1, parts()) };
+  const client = await connect(t, createServer({ clientFactory: async () => building(now).client }));
+  const shown = await show(client);
+  assert.notEqual(shown.isError, true);
+  const { unavailable, model, viewer_url } = shown.structuredContent;
+  assert.match(unavailable, /where its parts belong/);
+  assert.equal(model, undefined);
+  assert.match(viewer_url, new RegExp(`/viewer/${ASSET}$`));
+  const read = await part(client, 0, 2000);
+  assert.deepEqual(read.structuredContent, { unavailable });
+  now.file = glb(2000, 1, parts({ translation: [0, 0.2, 0] }));
+  assert.equal((await show(client)).structuredContent.unavailable, undefined);
+});
+
+test('a build keeps the colored model on screen when a later file cannot be shown', async () => {
+  const refuse = async ({ model }) => { if (model === 'jointed') throw Object.assign(new Error('no places'), { unavailable: true }); };
+  const kept = await played(run('RUNNING', 'colored'), [run('RUNNING', 'jointed'), run('RUNNING', 'jointed'), run('COMPLETE', 'jointed')], refuse);
+  assert.deepEqual([kept.models, kept.outcome.shown], [['colored'], true]);
+  const none = await played(run('RUNNING'), [run('COMPLETE', 'jointed')], refuse);
+  assert.deepEqual([none.outcome.shown, none.outcome.reason], [false, 'no places']);
 });
