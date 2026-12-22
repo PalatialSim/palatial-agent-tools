@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { cliCommand } from './auth.js';
 import { createRoute, modeFields, validateMode } from './create-modes.js';
 import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene, downloadDraftViews } from './scenes.js';
+import { createSimulation, getSimulation, startSimulation, stopSimulation, downloadSimulation } from './simulations.js';
 import { createAuto, automaticCreateInput } from './auto-create.js';
 import { progressUpload } from './upload-progress.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
@@ -456,7 +457,7 @@ export class PalatialApiError extends Error {
   }
 
   toJSON() {
-    const fields = ['http_status', 'code', 'retryable', 'correlationId', 'reason', 'hint', 'remedy', 'assetId', 'asset_id', 'request_id', 'earlier_outcome', 'last_http_status', 'last_code', 'turn_sends', 'receipt_file', 'billingMode', 'tokens', 'billing', 'warnings', 'billing_guidance', 'next_message', 'expected_head'];
+    const fields = ['http_status', 'code', 'retryable', 'correlationId', 'reason', 'hint', 'remedy', 'assetId', 'asset_id', 'request_id', 'earlier_outcome', 'last_http_status', 'last_code', 'turn_sends', 'receipt_file', 'billingMode', 'tokens', 'billing', 'warnings', 'billing_guidance', 'next_message', 'expected_head', 'field', 'user_action', 'current_revision', 'active_task_id'];
     return { message: this.message, ...Object.fromEntries(fields.filter(key => this[key] !== undefined).map(key => [key, this[key]])) };
   }
 }
@@ -567,6 +568,10 @@ export class PalatialClient {
             ...(typeof payload.assetId === 'string' && assetIdSchema.safeParse(payload.assetId).success ? { assetId: payload.assetId, asset_id: payload.assetId } : {}),
             ...(typeof payload.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(payload.reason) ? { reason: payload.reason } : {}),
             ...(typeof payload.expected_head === 'string' && /^sha256:[a-f0-9]{64}$/.test(payload.expected_head) ? { expected_head: payload.expected_head } : {}),
+            ...(typeof payload.field === 'string' && /^[A-Za-z0-9_.]{1,200}$/.test(payload.field) ? { field: payload.field } : {}),
+            ...(typeof payload.user_action === 'string' ? { user_action: safeMessage(new Error(payload.user_action), this.apiKey).slice(0, 500) } : {}),
+            ...(Number.isSafeInteger(payload.current_revision) ? { current_revision: payload.current_revision } : {}),
+            ...(typeof payload.active_task_id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(payload.active_task_id) ? { active_task_id: payload.active_task_id } : {}),
             ...(payload.next_message && typeof payload.next_message === 'object' && !Array.isArray(payload.next_message) ? { next_message: safeBillingValue(payload.next_message, this.apiKey) } : {})
           }), retryAfter);
         }
@@ -596,6 +601,14 @@ export class PalatialClient {
   retrySceneStart(input) { return retrySceneStart(this, input); }
   downloadScene(input) { return downloadScene(this, input); }
   downloadDraftViews(input) { return downloadDraftViews(this, input); }
+  /** Creates or changes a simulation draft and returns its plan; starts nothing. See createSimulation in simulations.js. */
+  createSimulation(input, options) { return createSimulation(this, input, options); }
+  /** Reads `{ task_id }`, or without it the workspace's scenes, robots, limits and recent simulations. */
+  getSimulation(input) { return getSimulation(this, input); }
+  /** Starts the exact plan the user approved: `{ task_id, expected_revision, plan_digest, confirm_spend: true }`. */
+  startSimulation(input) { return startSimulation(this, input); }
+  stopSimulation(input) { return stopSimulation(this, input); }
+  downloadSimulation(input) { return downloadSimulation(this, input); }
 
   async doctor() {
     const workspaces = await this.request('workspaces');

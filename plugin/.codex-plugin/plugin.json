@@ -1,7 +1,7 @@
 {
   "name": "palatial",
-  "version": "0.1.26",
-  "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
+  "version": "0.1.27",
+  "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, and replay robot recordings in them, for Isaac Sim and MuJoCo.",
   "author": {
     "name": "Palatial",
     "email": "info@palatial.cloud",
@@ -23,7 +23,7 @@
   "interface": {
     "displayName": "Palatial",
     "shortDescription": "Simulation-ready 3D assets",
-    "longDescription": "Create simulation-ready 3D assets and scenes from text, images, CAD or video, follow their progress, change them and download them for Isaac Sim or MuJoCo. Generation runs on Palatial and uses your workspace tokens.",
+    "longDescription": "Create simulation-ready 3D assets and scenes from text, images, CAD or video, follow their progress, change them, download them for Isaac Sim or MuJoCo, and replay robot recordings in your scenes. Generation runs on Palatial and uses your workspace tokens.",
     "developerName": "Palatial",
     "category": "Developer Tools",
     "capabilities": [

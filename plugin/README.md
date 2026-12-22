@@ -1,6 +1,6 @@
 # Palatial
 
-Create simulation-ready 3D assets and scenes from text, images, CAD or video, follow their progress, change them and download them for Isaac Sim or MuJoCo, from a conversation with your coding agent.
+Create simulation-ready 3D assets and scenes from text, images, CAD or video, follow their progress, change them, download them for Isaac Sim or MuJoCo, and replay robot recordings in your scenes, from a conversation with your coding agent.
 
 ## Set up
 

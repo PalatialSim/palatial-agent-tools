@@ -21,6 +21,7 @@ export const GUIDE_TOPICS = [
   { topic: 'parameters', file: 'references/parameters.md', title: 'Create request parameters', description: 'Every create parameter, its default, the sources that accept it, and the rules that reject a request.' },
   { topic: 'recipes', file: 'references/recipes.md', title: 'Worked requests', description: 'Automatic selection, free dryRun and idempotent submission, plus explicit text, image, multiview, parametric and CAD requests.' },
   { topic: 'scenes', file: 'references/scenes.md', title: 'Scene generation', description: 'Create, read, message, stop and download scenes through the public API.' },
+  { topic: 'simulations', file: 'references/simulations.md', title: 'Robot simulations', description: 'Replay a robot recording in an existing scene: prepare, approve, start, follow, stop and download.' },
   { topic: 'troubleshooting', file: 'references/troubleshooting.md', title: 'When something goes wrong', description: 'Failed, canceled, and paused jobs, partial exports, variant versus reprocess, and auth errors.' }
 ];
 

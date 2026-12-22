@@ -21,7 +21,8 @@ async function connect(t, clientFactory) {
 }
 
 const TOOL_NAMES = ['palatial_check_connection', 'palatial_agent', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export',
-  'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene'];
+  'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene',
+  'palatial_create_simulation', 'palatial_get_simulation', 'palatial_start_simulation', 'palatial_stop_simulation', 'palatial_download_simulation'];
 
 test('MCP advertises the native intent tool and the direct asset lifecycle tools', async t => {
   const client = await connect(t, async () => ({}));
