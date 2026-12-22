@@ -6,7 +6,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { mcpCreateSchema } from '../src/client.js';
+import { createSchema, mcpCreateSchema } from '../src/client.js';
+import { createServer } from '../src/mcp.js';
 import { GUIDE_TOPICS, readGuide, claudeSkillDirectory, installClaudeSkill, refreshClaudeSkill } from '../src/guide.js';
 
 const guideFile = file => readFile(new URL(`../skills/palatial/${file}`, import.meta.url), 'utf8');
@@ -39,13 +40,27 @@ function closedValues(node) {
 test('the parameter reference structurally matches every create field and closed value', async () => {
   const text = await guideFile('references/parameters.md');
   const rows = parameterRows(text);
-  const shape = mcpCreateSchema.def.shape;
+  // Request files reach the API as written, so collision_quality follows the file schema, which has no auto.
+  const shape = { ...mcpCreateSchema.def.shape, collision_quality: createSchema.def.shape.collision_quality };
   assert.deepEqual([...rows.keys()].sort(), Object.keys(shape).sort());
   for (const [field, schema] of Object.entries(shape)) {
     const expected = closedValues(schema).sort();
     if (!expected.length) continue;
     const documented = [...rows.get(field)[1].matchAll(/`([^`]+)`/g)].map(match => match[1]).filter(value => expected.includes(value)).sort();
     assert.deepEqual(documented, expected, `${field} closed values drifted from the schema`);
+  }
+});
+
+test('guidance and client messages name only tools the MCP server registers', async () => {
+  const registered = Object.keys(createServer()._registeredTools);
+  assert.ok(registered.includes('palatial_agent'));
+  const texts = [
+    ...await Promise.all(GUIDE_TOPICS.map(async ({ file }) => [file, await guideFile(file)])),
+    ...await Promise.all(['client.js', 'setup.js', 'auth.js', 'guide.js', 'scenes.js', 'auto-create.js', 'mcp.js'].map(async file => [file, await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')]))
+  ];
+  for (const [file, text] of texts) {
+    const unknown = [...new Set(text.match(/\bpalatial_[a-z_]+/g) || [])].filter(name => !registered.includes(name));
+    assert.deepEqual(unknown, [], `${file} names tools that do not exist`);
   }
 });
 
@@ -60,7 +75,7 @@ test('the parameter reference pins source applicability and effective defaults',
     files: ['none', '`files`'],
     image_path: ['none', '`image`, `cad`'], image_paths: ['none', '`image`'], views: ['none', '`image`'], reconstruct: ['ignored', '`image`'], mesh_path: ['none', '`cad`'], datasheet_path: ['none', '`cad`'],
     create_articulation: ['`false`', 'all'], enable_parts_segmentation: ['`true`', 'all'], run_simulation: ['`true`', 'all'],
-    collision_quality: ['`auto` (currently medium)', 'all'], mesh_quality: ['`high`; `medium` when parts segmentation is off and articulation is not requested', '`text`, `image`'],
+    collision_quality: ['`medium`', 'all'], mesh_quality: ['`high`; `medium` when parts segmentation is off and articulation is not requested', '`text`, `image`'],
     effort: ['`low` when parametric', '`text`, `image`'], product_research: ['`on` for Mad Max and video builds; none (the direct build) for Parametric Low', '`text`, `image`'], apply_textures: ['`true` with a CAD reference image, `false` without one', '`cad`'],
     repair_mesh: ['`true`', 'all'],
     regenerate_parts: ['`false`', '`cad`'], keep_existing_textures: ['`false`', '`cad`'],

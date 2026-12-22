@@ -7,7 +7,8 @@ import { VERSION } from './version.js';
 export const DOCS_ORIGIN = 'https://docs.palatial.cloud';
 export const API_DOCS_URL = `${DOCS_ORIGIN}/integrations/api/`;
 const MAX_PAGES = 64;
-const MAX_BYTES = 512 * 1024;
+// One page of rendered HTML. The API page alone passed 600 KB in December 2026.
+const MAX_BYTES = 4 * 1024 * 1024;
 const hash = text => createHash('sha256').update(text).digest('hex');
 const cachePath = () => path.join(process.env.PALATIAL_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local', 'state'), 'palatial-agent'), 'docs-snapshot.json');
 

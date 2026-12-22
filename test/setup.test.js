@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { resolveSetupCommand, resolveWindowsExecutable, runSetup } from '../src/setup.js';
+import { resolveSetupCommand, resolveWindowsExecutable, runSetup, stableNodePath } from '../src/setup.js';
 
 test('non-Windows setup resolves codex and claude to absolute executables', { skip: process.platform === 'win32' }, async t => {
   const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
@@ -36,6 +36,70 @@ test('non-Windows setup resolves codex and claude to absolute executables', { sk
   assert.match(setup.output.next, /palatial-agent doctor/);
   assert.match(setup.output.next, /palatial_agent/);
   assert.doesNotMatch(setup.output.next, /palatial_doctor|palatial_guide/);
+});
+
+async function fakeClients(t) {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const root = await mkdtemp(path.join(tmpdir(), 'repeat-setup-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = path.join(root, 'bin');
+  const cwd = path.join(root, 'cwd');
+  await mkdir(bin); await mkdir(cwd);
+  for (const name of ['codex', 'claude']) await writeFile(path.join(bin, name), 'fixture');
+  return { env: { PATH: bin }, cwd, node: '/usr/bin/node', executable: '/package/bin/palatial-agent.js', skillInstaller: async () => ({ installed: true, action: 'refreshed' }) };
+}
+
+test('repeating Claude Code setup keeps a current registration and replaces a stale one', { skip: process.platform === 'win32' }, async t => {
+  const options = await fakeClients(t);
+  const attempt = async (registered, { removes = 0, extra = '' } = {}) => {
+    const calls = [];
+    const setup = await runSetup({ ...options, client: 'claude-code', runner: (_command, args) => {
+      calls.push(args[1]);
+      if (args[1] === 'get') return registered ? { status: 0, stdout: `palatial:\n  Scope: User config\n  Command: /usr/bin/node\n  Args: ${registered} mcp\n${extra}` } : { status: 1, stderr: 'No MCP server named "palatial".' };
+      if (args[1] === 'remove') return { status: removes, stderr: '' };
+      return calls.filter(call => call === 'add').length > 1 ? { status: 0, stdout: 'Added' } : { status: 1, stderr: 'MCP server palatial already exists in user config' };
+    } });
+    return { calls, setup };
+  };
+  const current = await attempt(options.executable);
+  assert.equal(current.setup.failed, false);
+  assert.deepEqual(current.calls, ['add', 'get']);
+  const stale = await attempt('/old/bin/palatial-agent.js');
+  assert.equal(stale.setup.failed, false);
+  assert.deepEqual(stale.calls, ['add', 'get', 'remove', 'add']);
+  // A project or local registration is not ours to remove, and an unrelated failure is reported as it came.
+  const foreign = await attempt('/old/bin/palatial-agent.js', { removes: 1 });
+  assert.equal(foreign.setup.failed, true);
+  assert.deepEqual(foreign.calls, ['add', 'get', 'remove']);
+  const customized = await attempt('/old/bin/palatial-agent.js', { extra: '  Environment:\n    PALATIAL_API_KEY=fixture\n' });
+  assert.deepEqual(customized.calls, ['add', 'get']);
+  assert.equal(customized.setup.failed, true);
+  assert.doesNotMatch(JSON.stringify(customized.setup.output), /fixture/);
+  const unrelated = await attempt(null);
+  assert.equal(unrelated.setup.failed, true);
+  assert.match(unrelated.setup.output.results[0].message, /already exists/);
+});
+
+test('Codex setup names a moved credentials directory and explains the key it can see', { skip: process.platform === 'win32' }, async t => {
+  const options = await fakeClients(t);
+  const seen = [];
+  const runner = (_command, args) => { seen.push(args); return { status: 0, stdout: '' }; };
+  const setup = await runSetup({ ...options, client: 'codex', runner, env: { ...options.env, XDG_CONFIG_HOME: '/config' } });
+  assert.deepEqual(seen[0].slice(0, 6), ['mcp', 'add', 'palatial', '--env', 'XDG_CONFIG_HOME=/config', '--']);
+  assert.match(setup.output.next, /palatial-agent login.*does not pass PALATIAL_API_KEY/);
+  await runSetup({ ...options, client: 'codex', runner });
+  assert.ok(!seen[1].includes('--env'));
+  assert.doesNotMatch((await runSetup({ ...options, client: 'claude-code', runner })).output.next, /Codex/);
+});
+
+test('setup registers the Homebrew Node link that survives an upgrade', () => {
+  const cellar = '/opt/homebrew/Cellar/node@22/22.23.1/bin/node';
+  const linked = '/opt/homebrew/opt/node@22/bin/node';
+  assert.equal(stableNodePath(cellar, file => file === linked ? cellar : file), linked);
+  assert.equal(stableNodePath(cellar, file => file === linked ? '/opt/homebrew/Cellar/node@22/22.24.0/bin/node' : file), cellar);
+  assert.equal(stableNodePath(cellar, file => { if (file === linked) throw new Error('ENOENT'); return file; }), cellar);
+  assert.equal(stableNodePath('/usr/local/bin/node'), '/usr/local/bin/node');
 });
 
 test('Windows setup uses an absolute PATH executable and ignores the working directory', () => {

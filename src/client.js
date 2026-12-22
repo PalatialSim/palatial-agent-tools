@@ -521,11 +521,13 @@ export class PalatialClient {
       if (!response.ok) {
         const preserveStructuredError = structuredErrors || route === 'assets/create/auto';
         const retryAfter = response.headers.get('retry-after');
-        const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: 'Access denied or insufficient credits', 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
         let payload;
         if (response.status < 500 || preserveStructuredError) {
           try { payload = await response.json(); } catch { /* Non-JSON errors use the generic fallback. */ }
         }
+        // Credit refusals carry their own code and are handled below, so only a 403 without a code can still mean either.
+        const denied = typeof payload?.code === 'string' && payload.code ? 'Access denied' : 'Access denied or insufficient credits';
+        const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: denied, 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
         if (route === 'workspaces' && [401, 403].includes(response.status) && payload?.code === 'API_KEY_INVALID') {
           throw withRetryAfter(new PalatialApiError(
             `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run palatial-agent login in your terminal.`,
@@ -668,7 +670,7 @@ export class PalatialClient {
     }
     const assetId = result?.id;
     if (typeof assetId !== 'string' || !assetIdSchema.safeParse(assetId).success) throw new Error(`Create response did not contain a valid asset ID. The job may exist: inspect the Palatial dashboard before submitting again. Recovery receipt: ${requestReceipt}`);
-    const created = { asset_id: assetId, status: statusValue(result) || 'SUBMITTED', ...billingMetadata(result), ...billingPause(result, this.base.origin, assetId), dashboard_url: this.base.origin, request_id: requestId, receipt_file: requestReceipt, message: 'Save this asset ID. Use palatial_get_asset to track it; do not submit again to poll.' };
+    const created = { asset_id: assetId, status: statusValue(result) || 'SUBMITTED', ...billingMetadata(result), ...billingPause(result, this.base.origin, assetId), dashboard_url: this.base.origin, request_id: requestId, receipt_file: requestReceipt, message: 'Save this asset ID. Track it with `palatial-agent status --asset-id ID` or getAsset(); do not submit again to poll.' };
     try { await writeFile(requestReceipt, JSON.stringify({ ...intent, ...created }, null, 2) + '\n', { mode: 0o600 }); }
     catch { created.receipt_warning = 'Asset was submitted successfully, but the local receipt could not be updated. Save asset_id from this response.'; }
     return created;
@@ -707,7 +709,7 @@ export class PalatialClient {
     if (route) {
       result.generation_route = route;
       result.generation_route_means = route === 'mad_max'
-        ? 'Built by the Mad Max research and authoring route. For a new MCP request use mode=parametric with effort=mad_max. Legacy clients use shape_model=parametric with effort=mad_max; mad_max is not a shape_model value.'
+        ? 'Built by the Mad Max research and authoring route. For a new request use mode=parametric with effort=mad_max. Legacy clients use shape_model=parametric with effort=mad_max; mad_max is not a shape_model value.'
         : `Built with the ${route} shape model.`;
     }
     if (status === 'INIT') {
@@ -786,7 +788,7 @@ export class PalatialClient {
     if (typeof variantId !== 'string' || !assetIdSchema.safeParse(variantId).success) {
       throw new Error('Variant response did not contain a valid asset ID. Inspect the Palatial dashboard before retrying.');
     }
-    return { asset_id: variantId, parent_asset_id: assetId, status: statusValue(result) || 'SUBMITTED', details: result, ...billingMetadata(result), ...billingPause(result, this.base.origin, variantId), message: 'Variant created as an independent asset. Use palatial_get_asset to track it; do not submit again to poll.' };
+    return { asset_id: variantId, parent_asset_id: assetId, status: statusValue(result) || 'SUBMITTED', details: result, ...billingMetadata(result), ...billingPause(result, this.base.origin, variantId), message: 'Variant created as an independent asset. Track it with `palatial-agent status --asset-id ID` or getAsset(); do not submit again to poll.' };
   }
 
   async createVariantBatch(assetId, input) {

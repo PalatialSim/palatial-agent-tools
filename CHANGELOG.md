@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.24
 
+- Guidance names only tools that exist. The parameter, recipe and troubleshooting pages sent agents to retired MCP tools such as `palatial_get_asset`; they now use `palatial_agent` or the matching terminal command.
+- Setup can be repeated for Claude Code. A current registration is kept and one that points to another installation is replaced, unless it carries your own environment settings.
+- Setup registers Homebrew's stable Node.js link, so the tools keep working after `brew upgrade`. Run setup again once to pick this up.
+- Explain that Codex does not pass `PALATIAL_API_KEY` from the shell to MCP servers, and pass a custom `XDG_CONFIG_HOME` to it so the saved key is found.
+- `palatial-agent update` no longer fails when a shared network address has used up GitHub's anonymous API limit. If an older version reports "Could not check GitHub Releases", install this release with the command in the README.
+- `palatial-agent docs` and `doctor` read the current API page, which had outgrown the size limit.
+- An asset outside the key's workspace is reported as denied access, without suggesting a credit problem.
+- Add update and removal steps to the README.
 - Offer Isaac Sim and MuJoCo as the simulators. Newton runs inside Isaac Sim 6.2, so `newton` is still accepted and the server builds it for Isaac Sim; a scene object target of `Newton` is packaged for Isaac Sim too.
 - Retire `body_type` and `newton_solver`. The CLI still accepts them from existing request files and the server ignores them; the MCP no longer offers them. Every build is simulated after it is made, and that step decides which parts are rigid, deform or are jointed, so describe what should bend in `description`.
 - Stop refusing a body type and Newton solver pair, and a `vbd` solver on Parametric Low, since neither setting is used.

@@ -413,6 +413,15 @@ test('a receipt from a paused run is not reused after a later run can invalidate
   await assert.rejects(client.download('asset-stale-export', dir), /already exists/i);
 });
 
+test('a forbidden response with its own code is not described as a credit problem', async t => {
+  const { client } = await fixture(t, async () => json({ code: 'ASSET_SCOPE_DENIED', message: 'Asset scope denied.' }, 403));
+  await assert.rejects(client.getAsset('asset-elsewhere'), error => {
+    assert.match(error.message, /Access denied \(HTTP 403\).*ASSET_SCOPE_DENIED/);
+    assert.doesNotMatch(error.message, /credit/);
+    return true;
+  });
+});
+
 test('legacy creates and unknown forbidden responses retain their fallback behavior', async t => {
   const { client } = await fixture(t, async (_url, init) => init.method === 'POST'
     ? json({ id: 'asset-legacy' }, 201)

@@ -7,9 +7,9 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 
 import { isNewer } from './update.js';
 import { VERSION } from './version.js';
 
-// One copy of the guidance ships in the package. The Claude Code skill and the
-// MCP guide tool and resources all read these files, so the two delivery paths
-// can never describe the API differently.
+// One copy of the guidance ships in the package. The Claude Code skill and
+// `palatial-agent guide` both read these files, so the two delivery paths can
+// never describe the API differently.
 export const SKILL_NAME = 'palatial';
 const OWNER = '@palatial/agent-tools';
 const OWNER_FILE = '.palatial-agent-tools.json';
@@ -20,7 +20,7 @@ const SKILL_ROOT = new URL('../skills/palatial/', import.meta.url);
 
 export const GUIDE_TOPICS = [
   { topic: 'overview', file: 'SKILL.md', title: 'Palatial asset generation', description: 'Workflow, credit rules, automatic route selection and explicit generation modes.' },
-  { topic: 'parameters', file: 'references/parameters.md', title: 'palatial_create_asset parameters', description: 'Every create parameter, its default, the sources that accept it, and the rules that reject a request.' },
+  { topic: 'parameters', file: 'references/parameters.md', title: 'Create request parameters', description: 'Every create parameter, its default, the sources that accept it, and the rules that reject a request.' },
   { topic: 'recipes', file: 'references/recipes.md', title: 'Worked requests', description: 'Automatic selection, free dryRun and idempotent submission, plus explicit text, image, multiview, parametric and CAD requests.' },
   { topic: 'scenes', file: 'references/scenes.md', title: 'Scene generation', description: 'Create, read, message, stop and download scenes through the public API.' },
   { topic: 'troubleshooting', file: 'references/troubleshooting.md', title: 'When something goes wrong', description: 'Failed, canceled, and paused jobs, partial exports, variant versus reprocess, and auth errors.' }

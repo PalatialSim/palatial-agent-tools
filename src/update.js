@@ -7,7 +7,10 @@ import { promisify } from 'node:util';
 import { VERSION } from './version.js';
 
 const ROOT = 'https://github.com/PalatialSim/palatial-agent-tools';
-const RELEASES = 'https://api.github.com/repos/PalatialSim/palatial-agent-tools/releases/latest';
+// This page redirects to the newest stable release. The REST API allows only 60 anonymous
+// requests an hour per address, which a shared office or VPN address uses up.
+const RELEASES = `${ROOT}/releases/latest`;
+const RELEASE_TAG = `${ROOT}/releases/tag/v`;
 const TTL = 86400000;
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export function isNewer(latest, current) {
@@ -33,11 +36,11 @@ export async function checkForUpdate({ force = false, fetchImpl = fetch, cacheFi
   }
   let latest;
   try {
-    const response = await fetchImpl(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `palatial-agent/${current}` }, redirect: 'error', signal: AbortSignal.timeout(3000) });
-    if (!response.ok) throw new Error('Release lookup failed.');
-    const release = await response.json();
-    if (release.draft || release.prerelease || typeof release.tag_name !== 'string' || !/^v/.test(release.tag_name)) throw new Error('Invalid release.');
-    latest = release.tag_name.slice(1);
+    // Read the redirect target instead of following it; an explicit check may wait longer than a passive one.
+    const response = await fetchImpl(RELEASES, { method: 'HEAD', headers: { 'User-Agent': `palatial-agent/${current}` }, redirect: 'manual', signal: AbortSignal.timeout(force ? 15000 : 3000) });
+    const location = response.headers.get('location') || '';
+    if (response.status !== 302 || !location.startsWith(RELEASE_TAG)) throw new Error('Release lookup failed.');
+    latest = location.slice(RELEASE_TAG.length);
     isNewer(latest, current);
   } catch { latest = null; }
   const temporary = `${cacheFile}.${randomUUID()}.tmp`;

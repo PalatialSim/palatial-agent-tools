@@ -15,7 +15,7 @@ export async function getApiKey(env = process.env) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw new Error('Cannot read Palatial credentials. Run palatial-agent login again.');
   }
-  throw new Error('Palatial is not authenticated. Run palatial-agent login in your terminal, or set PALATIAL_API_KEY in the environment that starts your coding agent. Do not paste your key into chat.');
+  throw new Error('Palatial is not authenticated. Run palatial-agent login in your terminal; the saved key works in every client. Codex does not pass PALATIAL_API_KEY from your shell to MCP servers. Do not paste your key into chat.');
 }
 
 export async function saveApiKey(apiKey, env = process.env) {

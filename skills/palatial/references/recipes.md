@@ -1,11 +1,14 @@
 # Worked requests
 
-Complete `palatial_create_asset` arguments for each source. Copy the shape,
-replace the content, and leave out anything the user did not ask for.
+Complete request files for the terminal command `palatial-agent create --request asset.json`.
+In a coding agent, use the MCP tool `palatial_agent` with a plain message instead; it takes none of these fields.
+Use a request file only when the user wants to set the build fields themselves.
+Copy the shape, replace the content, and leave out anything the user did not ask for.
+Without `dryRun`, the command starts paid work.
 
 ## Let Palatial choose
 
-Use `palatial_create_asset` with `mode: auto` when the user provides evidence
+Use `mode: auto` when the user provides evidence
 and wants the server to choose the generation method and settings. A free preview from text:
 
 ```json
@@ -21,7 +24,7 @@ and wants the server to choose the generation method and settings. A free previe
 
 The result contains `selection` with `mode`, optional `effort`, effective
 `settings` and the reason. It creates no asset and consumes no tokens.
-To create directly from a photo, call the same tool with a stable ID:
+To create directly from a photo, run the same command with a stable ID:
 
 ```json
 {
@@ -39,8 +42,7 @@ To create directly from a photo, call the same tool with a stable ID:
 `source_urls` can replace or accompany local files with HTTPS photo or CAD/3D
 URLs. These requests use the existing unified `POST /external/assets/create`
 with `mode: auto`; local arguments become repeated `files` fields and
-`source_urls` becomes `urls`. The compatibility tool `palatial_create_auto`
-continues to accept `file_paths` and reaches this same API. Sources are limited
+`source_urls` becomes `urls`. Sources are limited
 to 20 MiB each and 64 MiB total. The server validates the selected route's input
 limits. For CAD use `source: cad`, `mesh_path: "./models/assembly.step"` and a
 description of the intended use; the server chooses the CAD route and required settings.
@@ -66,8 +68,8 @@ Set `source` and `mode: auto`; omit `effort`, `parameters`, video, named views,
 shape guides, file-purpose overrides and legacy build fields for automatic creation.
 The submit result retains `selection` and includes `asset_id`, `request_id`,
 and `receipt_file`. Preserve the ID and exact inputs after a timeout: an
-identical replay returns the same asset; changed inputs conflict. Poll
-`palatial_get_asset` to check progress. Selection failures are typed errors with
+identical replay returns the same asset; changed inputs conflict. Run
+`palatial-agent status --asset-id ID` to check progress. Selection failures are typed errors with
 `remedy` or `hint` corrections, not successful choices of a fallback mode.
 
 ## Text
@@ -290,13 +292,13 @@ Only when the user gives a number. Strict mode takes exactly one target.
 
 ## After it is built
 
-```
-palatial_get_asset            { "asset_id": "..." }
-palatial_download_asset       { "asset_id": "...", "output_dir": "./assets/pallet" }
+```sh
+palatial-agent status --asset-id ID
+palatial-agent download --asset-id ID --output-dir ./assets/pallet
 ```
 
 Download only once the status is `READY`, and into a directory the user named.
-The tool writes the ZIP plus a receipt holding the SHA-256 and byte count, and
+The command writes the ZIP plus a receipt holding the SHA-256 and byte count, and
 refuses to overwrite anything already there.
 
 ## Mad Max using your own photos

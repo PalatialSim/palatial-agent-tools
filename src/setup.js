@@ -123,37 +123,79 @@ export function resolveSetupCommand(name, { env = process.env, cwd = process.cwd
   throw new Error(`Could not find ${name} on PATH outside the current directory.`);
 }
 
-export async function runSetup({ client, executable, dryRun = false, runner = spawnSync, skillInstaller = installClaudeSkill, env = process.env, cwd = process.cwd() } = {}) {
+/**
+ * Homebrew runs Node from Cellar/<formula>/<version>, which the next upgrade deletes. Register its
+ * opt/<formula> link instead, which Homebrew keeps pointing at the installed version.
+ */
+export function stableNodePath(execPath = process.execPath, realPath = defaultRealPath) {
+  const match = execPath.match(/^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/);
+  if (!match) return execPath;
+  const linked = `${match[1]}/opt/${match[2]}/bin/node`;
+  try {
+    return realPath(linked) === realPath(execPath) ? linked : execPath;
+  } catch {
+    return execPath;
+  }
+}
+
+/** Claude Code refuses to add a name twice, while Codex replaces it. Make a repeated setup end the same way in both. */
+function registerClaudeAgain(run, addArgs, [node, executable]) {
+  const existing = run(['mcp', 'get', 'palatial']);
+  if (existing.status !== 0) return undefined;
+  const lines = (existing.stdout || '').split(/\r?\n/).map(line => line.trim());
+  if (lines.includes(`Command: ${node}`) && lines.includes(`Args: ${executable} mcp`)) {
+    return { registered: true, message: 'Already registered with this installation.' };
+  }
+  // Re-adding would drop environment settings the user attached, possibly the only copy of a key.
+  if (lines.some(line => line.startsWith('Environment:'))) {
+    return { registered: false, message: 'Palatial is already registered with a different installation and its own environment settings. Note those settings, run claude mcp remove --scope user palatial, then run setup again.' };
+  }
+  const removed = run(['mcp', 'remove', '--scope', 'user', 'palatial']);
+  if (removed.status !== 0) return undefined;
+  const added = run(addArgs);
+  return added.status === 0
+    ? { registered: true, message: 'Replaced the earlier Palatial registration, which pointed to a different installation.' }
+    : { registered: false, message: `The earlier registration was removed, but adding the new one failed. ${outcome(added)}` };
+}
+
+const outcome = result => result.error?.message || result.stderr?.trim() || result.stdout?.trim();
+
+export async function runSetup({ client, executable, dryRun = false, runner = spawnSync, skillInstaller = installClaudeSkill, env = process.env, cwd = process.cwd(), node = stableNodePath() } = {}) {
   if (!['codex', 'claude-code', 'both'].includes(client)) throw new Error('Choose --client codex, claude-code, or both.');
   const commands = [];
-  if (client !== 'claude-code') commands.push({ client: 'codex', command: 'codex', args: ['mcp', 'add', 'palatial', '--', process.execPath, executable, 'mcp'] });
-  if (client !== 'codex') commands.push({ client: 'claude-code', command: 'claude', args: ['mcp', 'add', '--scope', 'user', '--transport', 'stdio', 'palatial', '--', process.execPath, executable, 'mcp'] });
+  // Codex starts MCP servers with a reduced environment, so a moved credentials directory must be named.
+  const codexEnv = env.XDG_CONFIG_HOME ? ['--env', `XDG_CONFIG_HOME=${env.XDG_CONFIG_HOME}`] : [];
+  if (client !== 'claude-code') commands.push({ client: 'codex', command: 'codex', args: ['mcp', 'add', 'palatial', ...codexEnv, '--', node, executable, 'mcp'] });
+  if (client !== 'codex') commands.push({ client: 'claude-code', command: 'claude', args: ['mcp', 'add', '--scope', 'user', '--transport', 'stdio', 'palatial', '--', node, executable, 'mcp'] });
   const wantsSkill = client !== 'codex';
   if (dryRun) return { failed: false, output: { commands, ...(wantsSkill ? { claude_code_skill: await skillInstaller({ dryRun: true }) } : {}) } };
 
   const results = commands.map(item => {
-    let command;
-    let args = item.args;
-    let options = {};
+    let run;
     try {
       if (process.platform === 'win32') {
         const key = Object.keys(env).find(key => key.toLowerCase() === 'path');
-        const invocation = windowsSetupInvocation(resolveWindowsExecutable(item.command, { pathEnv: env[key] || '', pathExt: env.PATHEXT, cwd }), item.args);
-        command = invocation.command;
-        args = invocation.args;
-        options = invocation.options;
-      } else command = resolveSetupCommand(item.command, { env, cwd });
-      } catch (error) {
-        return { client: item.client, registered: false, message: error.message };
+        const resolved = resolveWindowsExecutable(item.command, { pathEnv: env[key] || '', pathExt: env.PATHEXT, cwd });
+        run = args => {
+          const invocation = windowsSetupInvocation(resolved, args);
+          return runner(invocation.command, invocation.args, { encoding: 'utf8', shell: false, timeout: 30000, ...invocation.options });
+        };
+      } else {
+        const command = resolveSetupCommand(item.command, { env, cwd });
+        run = args => runner(command, args, { encoding: 'utf8', shell: false, timeout: 30000 });
       }
-    const result = runner(command, args, { encoding: 'utf8', shell: false, timeout: 30000, ...options });
-    return { client: item.client, registered: result.status === 0, message: result.error?.message || result.stderr?.trim() || result.stdout?.trim() };
+      const result = run(item.args);
+      const again = result.status !== 0 && item.client === 'claude-code' ? registerClaudeAgain(run, item.args, [node, executable]) : undefined;
+      return { client: item.client, ...(again || { registered: result.status === 0, message: outcome(result) }) };
+    } catch (error) {
+      return { client: item.client, registered: false, message: error.message };
+    }
   });
   const skill = wantsSkill ? await skillInstaller().catch(error => ({ installed: false, action: 'failed', reason: error.message })) : undefined;
   const failed = results.some(item => !item.registered) || Boolean(skill && !skill.installed);
   const next = failed
     ? 'Review the setup results and resolve the reported issues before retrying setup.'
-    : 'Run palatial-agent doctor in your terminal to check the API connection without creating anything. Start a fresh coding-agent session and confirm palatial_agent is listed. Restart after moving the installation or changing Node.js.';
+    : `Run palatial-agent doctor in your terminal to check the API connection without creating anything. ${client === 'claude-code' ? '' : 'Codex needs the key saved by palatial-agent login; it does not pass PALATIAL_API_KEY from your shell to MCP servers. '}Start a fresh coding-agent session and confirm palatial_agent is listed. Run setup again after moving the installation or changing Node.js.`;
   return {
     failed,
     output: { results, ...(skill ? { claude_code_skill: skill } : {}), next }
