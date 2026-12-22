@@ -3,6 +3,7 @@
 ## 0.1.30-dev.0
 
 - Downloads follow the API to object storage. Scene downloads (`download`, `checkpoint-download`, `viewer-download`, `draft-views/file`) and asset exports accept a streamed answer, a redirect, or a JSON `{ url }` answer from the API, and fetch the presigned URL without the API key or any other header. The version, SHA-256 and size checked are the ones the API declared, never the storage response's own ETag. Asset exports now time out only after 120 s without progress, not 120 s in total.
+- Long operations stay one call. `create`, automatic create and Variant batch submissions send `Prefer: respond-async`; when the API answers 202 with a `status_url`, the client reads that URL (same API origin only, honouring `Retry-After`) until the operation finishes and returns the same result the synchronous route returns, or raises the error the operation failed with. The submission is never resent; a lost status read is read again. Once a 202 arrives the local receipt records `accepted_running` with `operation_id` and `status_url`, and anything that ends the wait other than the operation's own result or failure (the deadline, `operationTimeoutMs`, default 60 minutes, or the host window when one is set; a refused or lost status read; a success without a result) is reported as an unknown outcome (`OPERATION_STILL_RUNNING`, `OPERATION_OUTCOME_UNKNOWN`, `OPERATION_RESULT_MISSING`) with the operation's ids, never as a rejection. A route that answers synchronously is unaffected.
 
 ## 0.1.29-dev.0
 
