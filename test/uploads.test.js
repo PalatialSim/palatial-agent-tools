@@ -127,19 +127,30 @@ test('upload part URLs outside Palatial object storage are refused before any by
 });
 
 test('a failed completion stops before the create', async t => {
-  const routes = [];
-  const { dir, client } = await fixture(t, async (url, init) => {
-    const parsed = new URL(url);
-    if (parsed.origin === r2) { await drain(init.body); return new Response(null, { status: 200 }); }
-    const route = parsed.pathname.replace('/api/v1/external/', '');
-    routes.push(route);
-    if (route === 'uploads') return json({ upload_id: uploadId, state: 'uploading', part_size_bytes: 64 * MiB, part_count: 2, parts: [1, 2].map(n => ({ part_number: n, url: `${r2}/k?part=${n}`, size_bytes: n === 1 ? 64 * MiB : 95 * 1000 * 1000 - 64 * MiB })) }, 201);
-    if (route.endsWith('/complete')) return json({ upload_id: uploadId, state: 'failed', code: 'UPLOAD_STORED_MISMATCH' });
-    throw new Error(`unexpected ${route}`);
-  });
-  const mesh = await sparse(dir, 'big.glb', 95 * 1000 * 1000);
-  await assert.rejects(client.create({ source: 'cad', name: 'Large mesh', description: 'A part', mesh_path: mesh, units: 'm', up_direction: 'z' }), /UPLOAD_STORED_MISMATCH/);
-  assert.deepEqual(routes, ['uploads', `uploads/${uploadId}/complete`]);
+  // The server refuses a stored mismatch with 409; a 200 that is not `ready` is refused the same way.
+  for (const answer of [json({ statusCode: 409, code: 'UPLOAD_STORED_MISMATCH', message: 'Stored object does not match.' }, 409), json({ upload_id: uploadId, state: 'failed', code: 'UPLOAD_STORED_MISMATCH' })]) {
+    const routes = [];
+    const { dir, client } = await fixture(t, async (url, init) => {
+      const parsed = new URL(url);
+      if (parsed.origin === r2) { await drain(init.body); return new Response(null, { status: 200 }); }
+      const route = parsed.pathname.replace('/api/v1/external/', '');
+      routes.push(route);
+      if (route === 'uploads') return json({ upload_id: uploadId, state: 'uploading', part_size_bytes: 64 * MiB, part_count: 2, uploaded_parts: [], parts: [1, 2].map(n => ({ part_number: n, url: `${r2}/k?part=${n}`, size_bytes: n === 1 ? 64 * MiB : 95 * 1000 * 1000 - 64 * MiB })) }, 201);
+      if (route.endsWith('/complete')) return answer.clone();
+      throw new Error(`unexpected ${route}`);
+    });
+    const mesh = await sparse(dir, 'big.glb', 95 * 1000 * 1000);
+    await assert.rejects(client.create({ source: 'cad', name: 'Large mesh', description: 'A part', mesh_path: mesh, units: 'm', up_direction: 'z' }), error => /UPLOAD_STORED_MISMATCH/.test(`${error.message} ${error.code}`));
+    assert.deepEqual(routes, ['uploads', `uploads/${uploadId}/complete`], 'refused once, never retried, and no create');
+  }
+});
+
+test('the same file named twice in a field that goes by upload is refused before anything is sent', async t => {
+  const calls = [];
+  const { dir, client } = await fixture(t, async (url, init) => { calls.push(url); return json({ id: 'never' }, 201); });
+  const photo = await sparse(dir, 'big.png', 50 * 1000 * 1000);
+  await assert.rejects(client.create({ source: 'image', mode: 'parametric', name: 'Twice', description: 'A thing', image_paths: [photo, photo] }), /named twice for file/);
+  assert.deepEqual(calls, []);
 });
 
 /** A mock API + storage that accepts any number of uploads and records what the create received. */
@@ -162,13 +173,14 @@ function uploadServer({ completeFailures = 0 } = {}) {
       if (completeLeft-- > 0) return json({ statusCode: 503, code: 'UPLOAD_UNAVAILABLE', message: 'busy', retryable: true }, 503, { 'Retry-After': '5' });
       return json({ state: 'ready' });
     }
+    if (route.startsWith('assets/create') && state.uploads.some(upload => upload.purpose !== 'asset-input')) return json({ statusCode: 400, code: 'UPLOAD_PURPOSE_MISMATCH', message: 'wrong purpose' }, 400);
     if (route.startsWith('assets/create')) { state.createBody = init.body; state.createPath = route; return json({ id: 'asset-up', status: 'SUBMITTED' }, 201); }
     throw new Error(`unexpected ${route}`);
   };
   return state;
 }
 
-test('repeated fields are named as lists, reference meshes use their purpose, and a busy complete is asked again', async t => {
+test('repeated fields are named as lists, every create upload (reference meshes too) is an asset-input, and a busy complete is asked again', async t => {
   const server = uploadServer({ completeFailures: 2 });
   const { dir, client, sleeps } = await fixture(t, server.fetch);
   const a = await sparse(dir, 'a.glb', 50 * 1000 * 1000);
@@ -181,14 +193,14 @@ test('repeated fields are named as lists, reference meshes use their purpose, an
   assert.ok(server.uploads.every(upload => upload.purpose === 'asset-input'));
   assert.equal(server.createBody.has('files'), false);
   assert.ok(server.completeCalls >= 5 && sleeps.includes(5000), 'UPLOAD_UNAVAILABLE honoured Retry-After and was retried');
-  // A Mad Max reference mesh is uploaded with its own purpose and the routes' 96 MiB cap.
+  // A Mad Max reference mesh is an asset-input like every create field, under the routes' 96 MiB cap.
   const refServer = uploadServer();
   const { dir: refDir, client: refClient } = await fixture(t, refServer.fetch);
   const ref = await sparse(refDir, 'scan.glb', 95 * MiB);
   const video = await sparse(refDir, 'clip.mp4', 10 * MiB);
   const shot = path.join(refDir, 's.png'); await writeFile(shot, 'png');
   await refClient.create({ source: 'image', mode: 'parametric', effort: 'mad_max', name: 'Scanned item', description: 'A thing', image_path: shot, video_path: video, reference_mesh_path: ref });
-  assert.deepEqual(refServer.uploads.map(upload => upload.purpose), ['reference-mesh']);
+  assert.deepEqual(refServer.uploads.map(upload => upload.purpose), ['asset-input']);
   assert.deepEqual(JSON.parse(refServer.createBody.get('upload_ids')), { reference_mesh: refServer.uploads[0].id });
   assert.equal(refServer.createBody.get('video').size, 10 * MiB);
   const tooLarge = await sparse(refDir, 'big-scan.glb', 96 * MiB + 1);

@@ -190,7 +190,6 @@ export const createRequestMaxBytes = 400 * 1024 ** 2;
 const createUploadTimeoutMs = 10 * 60000;
 /** The Mad Max reference mesh and shape-guide limit the create routes enforce. */
 const referenceMeshMaxBytes = 96 * 1024 ** 2;
-const uploadPurpose = field => field === 'reference_mesh' ? 'reference-mesh' : 'asset-input';
 /** Fields that take several files: their upload ids are always sent as a list. */
 const repeatedFields = new Set(['file', 'files']);
 
@@ -739,11 +738,17 @@ export class PalatialClient {
         for (const input of inputs) if (input.field === field) input.upload = true;
         inlineBytes -= bytes;
       }
+      // The server cannot name one upload twice in a field; inline, a repeated file would only be sent twice.
+      for (const input of inputs) {
+        if (input.upload && inputs.some(other => other !== input && other.field === input.field && other.absolute === input.absolute)) {
+          throw new Error(`The same file is named twice for ${input.field}; name each file once.`);
+        }
+      }
       const createRoute = source === 'files' ? 'assets/create' : `assets/create/${{ text: 'texttosim', image: 'imagetosim', cad: 'cadtosim' }[source]}`;
       const uploadIds = {};
       for (const input of inputs) {
         if (input.upload) {
-          const uploadId = await uploadFile(this, { path: input.absolute, filename: input.name, mediaType: input.type, purpose: uploadPurpose(input.field), target: `${createRoute}#${input.field}` });
+          const uploadId = await uploadFile(this, { path: input.absolute, filename: input.name, mediaType: input.type, purpose: 'asset-input', target: `${createRoute}#${input.field}` });
           (uploadIds[input.field] ??= []).push(uploadId);
         } else {
           body.append(input.field, new Blob([await readFile(input.absolute)], { type: input.type }), input.name);
