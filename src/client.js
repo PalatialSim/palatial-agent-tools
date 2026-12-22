@@ -668,10 +668,11 @@ export class PalatialClient {
         for (const input of inputs) if (input.field === field) input.upload = true;
         inlineBytes -= bytes;
       }
+      const createRoute = source === 'files' ? 'assets/create' : `assets/create/${{ text: 'texttosim', image: 'imagetosim', cad: 'cadtosim' }[source]}`;
       const uploadIds = {};
-      for (const [index, input] of inputs.entries()) {
+      for (const input of inputs) {
         if (input.upload) {
-          const uploadId = await uploadFile(this, { path: input.absolute, filename: input.name, mediaType: input.type, purpose: uploadPurpose(input.field), keyPrefix: `${requestId}:${index}` });
+          const uploadId = await uploadFile(this, { path: input.absolute, filename: input.name, mediaType: input.type, purpose: uploadPurpose(input.field), target: `${createRoute}#${input.field}` });
           (uploadIds[input.field] ??= []).push(uploadId);
         } else {
           body.append(input.field, new Blob([await readFile(input.absolute)], { type: input.type }), input.name);
