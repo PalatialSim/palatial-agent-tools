@@ -150,8 +150,12 @@ export async function runSetup({ client, executable, dryRun = false, runner = sp
     return { client: item.client, registered: result.status === 0, message: result.error?.message || result.stderr?.trim() || result.stdout?.trim() };
   });
   const skill = wantsSkill ? await skillInstaller().catch(error => ({ installed: false, action: 'failed', reason: error.message })) : undefined;
+  const failed = results.some(item => !item.registered) || Boolean(skill && !skill.installed);
+  const next = failed
+    ? 'Review the setup results and resolve the reported issues before retrying setup.'
+    : 'Run palatial-agent doctor in your terminal to check the API connection without creating anything. Start a fresh coding-agent session and confirm palatial_agent is listed. Restart after moving the installation or changing Node.js.';
   return {
-    failed: results.some(item => !item.registered) || Boolean(skill && !skill.installed),
-    output: { results, ...(skill ? { claude_code_skill: skill } : {}), next: 'Start a fresh coding-agent session, list Palatial tools, then run palatial_doctor. Restart after moving the installation or changing Node.js.' }
+    failed,
+    output: { results, ...(skill ? { claude_code_skill: skill } : {}), next }
   };
 }

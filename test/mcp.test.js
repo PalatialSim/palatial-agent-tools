@@ -120,7 +120,7 @@ test('packaged stdio discovery exposes the tools without login or startup networ
   const dir = await mkdtemp(path.join(tmpdir(), 'palatial-one-tool-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const client = new Client({ name: 'stdio-contract', version: '1.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../bin/palatial-agent.js', import.meta.url)), 'mcp'], env: { PATH: process.env.PATH, XDG_CONFIG_HOME: dir, PALATIAL_API_KEY: '' }, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../bin/palatial-agent.js', import.meta.url)), 'mcp'], env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: dir, XDG_CONFIG_HOME: dir, PALATIAL_API_KEY: '' }, stderr: 'pipe' }));
   t.after(() => client.close());
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), TOOL_NAMES);
   const result = await client.callTool({ name: 'palatial_agent', arguments: { turn_id: 'receipt-1' } });

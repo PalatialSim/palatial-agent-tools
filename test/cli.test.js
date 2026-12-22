@@ -205,3 +205,40 @@ test('CLI scene-create accepts 202 Accepted preparing responses cleanly', async 
   assert.equal(result.progress, 0);
   assert.equal(result.completed_at, null);
 });
+
+test('doctor checks only workspace access and distinguishes missing, invalid and valid keys', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'palatial-doctor-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const mock = path.join(dir, 'fetch.mjs');
+  const log = path.join(dir, 'requests.txt');
+  await writeFile(mock, `import { appendFile } from 'node:fs/promises';
+    globalThis.fetch = async (url, init) => {
+      await appendFile(process.env.TEST_OBSERVATION, init.method + ' ' + url.pathname + '\\n');
+      if (process.env.PALATIAL_API_KEY === 'invalid-fixture-key') {
+        return Response.json({ code: 'API_KEY_INVALID', message: 'Invalid api key' }, { status: 403 });
+      }
+      return Response.json([{ name: 'private-workspace' }]);
+    };`);
+  const cli = fileURLToPath(new URL('../bin/palatial-agent.js', import.meta.url));
+  const run = key => spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, cli, 'doctor'], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, XDG_CONFIG_HOME: dir, TEST_OBSERVATION: log,
+      PALATIAL_API_KEY: key, PALATIAL_API_URL: 'https://api.example.test/api/v1/external/',
+      PALATIAL_DOCS_CHECK: '0', PALATIAL_UPDATE_CHECK: '0' }
+  });
+  const missing = run('');
+  assert.equal(missing.status, 1);
+  assert.match(JSON.parse(missing.stderr).error, /palatial-agent login/);
+  await assert.rejects(readFile(log), { code: 'ENOENT' });
+  const invalid = run('invalid-fixture-key');
+  assert.equal(invalid.status, 1);
+  assert.equal(JSON.parse(invalid.stderr).code, 'API_KEY_INVALID');
+  assert.match(invalid.stderr, /palatial-agent login/);
+  assert.doesNotMatch(invalid.stderr, /credits|invalid-fixture-key/);
+  const valid = run('valid-fixture-key');
+  assert.equal(valid.status, 0, valid.stderr);
+  const result = JSON.parse(valid.stdout);
+  assert.equal(result.authenticated, true);
+  assert.equal(result.creation_authorization, 'not_verified');
+  assert.doesNotMatch(valid.stdout, /private-workspace|valid-fixture-key/);
+  assert.equal(await readFile(log, 'utf8'), 'GET /api/v1/external/workspaces\n'.repeat(2));
+});

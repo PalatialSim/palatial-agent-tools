@@ -58,7 +58,13 @@ palatial-agent setup --client both --dry-run
 palatial-agent setup --client both
 ```
 
-Start a fresh session in each installed client. Ask it to list the twelve Palatial tools. With no key, `palatial_doctor` must report missing credentials and make no generation request. Call `palatial_guide` with no arguments and with `topic: "parameters"`; both must return guidance without an API call. In Claude Code, confirm that setup wrote `~/.claude/skills/palatial/SKILL.md`. This verifies discovery without a paid Palatial job; running the coding agent itself may use your agent subscription/API allowance.
+Run `palatial-agent doctor` in a terminal with isolated configuration.
+A missing key should fail locally and an invalid key should explain how to authenticate.
+A valid key should report workspace access without claiming creation permission.
+Start a fresh session in each installed client and confirm that `palatial_agent` is listed.
+Run `palatial-agent guide --topic parameters` in the terminal to read local guidance.
+For Claude Code, confirm setup wrote the skill under the isolated home.
+Do not submit a generation request for these checks.
 
 The release smoke separately verified real Claude Code registration/connection and Codex configuration parsing. It did not run a model-driven generation conversation in either terminal.
 

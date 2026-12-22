@@ -526,6 +526,12 @@ export class PalatialClient {
         if (response.status < 500 || preserveStructuredError) {
           try { payload = await response.json(); } catch { /* Non-JSON errors use the generic fallback. */ }
         }
+        if (route === 'workspaces' && [401, 403].includes(response.status) && payload?.code === 'API_KEY_INVALID') {
+          throw withRetryAfter(new PalatialApiError(
+            `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run palatial-agent login in your terminal.`,
+            { http_status: response.status, code: payload.code }
+          ), retryAfter);
+        }
         if ([402, 403, 409].includes(response.status)) {
           const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
           const errorDetails = body.error && typeof body.error === 'object' && !Array.isArray(body.error) ? body.error : {};

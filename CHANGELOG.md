@@ -6,6 +6,13 @@
 - Retire `body_type` and `newton_solver`. The CLI still accepts them from existing request files and the server ignores them; the MCP no longer offers them. Every build is simulated after it is made, and that step decides which parts are rigid, deform or are jointed, so describe what should bend in `description`.
 - Stop refusing a body type and Newton solver pair, and a `vbd` solver on Parametric Low, since neither setting is used.
 
+## 0.1.23
+
+- After Codex or Claude Code setup, use `palatial-agent doctor` in a terminal to check workspace access.
+  Confirm that `palatial_agent` appears in a fresh client session.
+- Explain how to replace an invalid API key without suggesting a credit problem.
+- Correct the Claude Code setup command and point to the local `palatial-agent guide` command.
+
 ## 0.1.22
 
 - Show which actions an asset supports when the API supplies `statusView.actions`.
