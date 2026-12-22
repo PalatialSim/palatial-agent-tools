@@ -8,6 +8,7 @@ import { createRoute, modeFields, validateMode } from './create-modes.js';
 import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene, downloadDraftViews } from './scenes.js';
 import { createAuto, automaticCreateInput } from './auto-create.js';
 import { progressUpload } from './upload-progress.js';
+import { openDownload } from './downloads.js';
 import { inlineBodyMaxBytes, uploadFile } from './uploads.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
 import { submitAgentTurn, hostTimeoutMs as configuredHostTimeoutMs } from './agent-turn.js';
@@ -470,7 +471,7 @@ export class PalatialApiError extends Error {
   }
 
   toJSON() {
-    const fields = ['http_status', 'code', 'retryable', 'correlationId', 'reason', 'hint', 'remedy', 'assetId', 'asset_id', 'request_id', 'earlier_outcome', 'last_http_status', 'last_code', 'turn_sends', 'receipt_file', 'billingMode', 'tokens', 'billing', 'warnings', 'billing_guidance', 'next_message', 'expected_head'];
+    const fields = ['http_status', 'code', 'retryable', 'correlationId', 'reason', 'hint', 'remedy', 'assetId', 'asset_id', 'request_id', 'earlier_outcome', 'last_http_status', 'last_code', 'turn_sends', 'receipt_file', 'billingMode', 'tokens', 'billing', 'warnings', 'billing_guidance', 'next_message', 'expected_head', 'operation_id', 'status_url'];
     return { message: this.message, ...Object.fromEntries(fields.filter(key => this[key] !== undefined).map(key => [key, this[key]])) };
   }
 }
@@ -480,6 +481,7 @@ function errorWithContext(error, context, secret) {
   if (error instanceof PalatialApiError) { error.message = message; return error; }
   const result = new Error(message);
   if (error.status !== undefined) result.status = error.status;
+  for (const key of ['operation_id', 'status_url']) if (error[key] !== undefined) result[key] = error[key];
   return result;
 }
 
@@ -496,7 +498,7 @@ function withRetryAfter(error, header) {
 }
 
 export class PalatialClient {
-  constructor({ apiKey, baseUrl = DEFAULT_API_URL, fetchImpl = fetch, allowHttpForTests = false, timeoutMs = 30000, autoTimeoutMs = 180000, maxDownloadBytes = 2 * 1024 ** 3, receiptDir = process.env.PALATIAL_STATE_DIR || path.join(homedir(), '.local', 'state', 'palatial-agent'), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), hostTimeoutMs, hostMarginMs, now } = {}) {
+  constructor({ apiKey, baseUrl = DEFAULT_API_URL, fetchImpl = fetch, allowHttpForTests = false, timeoutMs = 30000, autoTimeoutMs = 180000, maxDownloadBytes = 2 * 1024 ** 3, receiptDir = process.env.PALATIAL_STATE_DIR || path.join(homedir(), '.local', 'state', 'palatial-agent'), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), hostTimeoutMs, hostMarginMs, now, operationTimeoutMs = 60 * 60000 } = {}) {
     if (!apiKey?.trim()) throw new Error('Missing Palatial API key.');
     this.apiKey = apiKey.trim();
     this.base = new URL(baseUrl.endsWith('/') ? baseUrl : baseUrl + '/');
@@ -508,6 +510,8 @@ export class PalatialClient {
     this.maxDownloadBytes = maxDownloadBytes;
     this.receiptDir = receiptDir;
     this.sleep = sleep;
+    // How long one call waits for a long operation it started (202 + status_url) before reporting it still running.
+    this.operationTimeoutMs = operationTimeoutMs;
     // A verified host tool-call limit (or a library caller's outer deadline) enables automatic Agent
     // turn recovery; without one each turn is sent once. See agent-turn.js.
     this.hostTimeoutMs = configuredHostTimeoutMs(hostTimeoutMs);
@@ -515,11 +519,13 @@ export class PalatialClient {
     if (now) this.now = now;
   }
 
-  async request(route, { method = 'GET', body, json, binaryBody, uploadBody, raw = false, idempotencyKey, timeoutMs = this.timeoutMs, signal, structuredErrors = false } = {}) {
+  async request(route, { method = 'GET', body, json, binaryBody, uploadBody, raw = false, idempotencyKey, timeoutMs = this.timeoutMs, signal, structuredErrors = false, respondAsync = false, onAccepted } = {}) {
     const url = new URL(route, this.base);
     if (url.origin !== this.base.origin || !url.pathname.startsWith(this.base.pathname)) throw new Error('Request is outside the configured API.');
     const headers = { 'x-api-key': this.apiKey, Accept: 'application/json' };
     if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey;
+    // A route that can take longer than the edge allows answers 202 + status_url instead; routes without it ignore the header.
+    if (respondAsync) headers.Prefer = 'respond-async';
     if (uploadBody) { headers['Content-Type'] = uploadBody.contentType; headers['Content-Length'] = String(uploadBody.length); }
     else if (binaryBody !== undefined) { headers['Content-Type'] = 'application/octet-stream'; headers['Content-Length'] = String(binaryBody.byteLength); }
     else if (json !== undefined || (body && !(body instanceof FormData))) headers['Content-Type'] = 'application/json';
@@ -535,54 +541,119 @@ export class PalatialClient {
       if (raw && response.status >= 300 && response.status < 400) return response;
       if (!response.ok) {
         const preserveStructuredError = structuredErrors || route === 'assets/create/auto';
-        const retryAfter = response.headers.get('retry-after');
-        const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: 'Access denied or insufficient credits', 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
         let payload;
         if (response.status < 500 || preserveStructuredError) {
           try { payload = await response.json(); } catch { /* Non-JSON errors use the generic fallback. */ }
         }
-        if ([402, 403, 409].includes(response.status)) {
-          const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
-          const errorDetails = body.error && typeof body.error === 'object' && !Array.isArray(body.error) ? body.error : {};
-          const nestedDetails = errorDetails.details && typeof errorDetails.details === 'object' && !Array.isArray(errorDetails.details) ? errorDetails.details : {};
-          const record = { ...body, ...errorDetails, ...nestedDetails };
-          if (['insufficient_tokens', 'insufficient_credits'].includes(record.code)) {
-            const metadata = safeBillingValue(billingMetadata(record), this.apiKey);
-            const guidance = rejectedCreditGuidance(record, this.base.origin, route === 'assets/create' || route.startsWith('assets/create/'));
-            const tokens = Object.fromEntries(['balance', 'required', 'shortfall']
-              .filter(key => Number.isFinite(record.tokens?.[key]) && (key === 'balance' || record.tokens[key] >= 0))
-              .map(key => [key, record.tokens[key]]));
-            throw withRetryAfter(new PalatialApiError(`Insufficient credits (HTTP ${response.status}). ${guidance.message}`, {
-              // Routes with structured errors keep the server's own refusal reason; billing_guidance.reason still names the credit kind.
-              http_status: response.status, code: record.code,
-              reason: structuredErrors && typeof record.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(record.reason) ? record.reason : guidance.reason,
-              ...(typeof record.billingMode === 'string' ? { billingMode: safeBillingValue(record.billingMode, this.apiKey) } : {}),
-              ...(Object.keys(tokens).length ? { tokens } : {}),
-              ...metadata, billing_guidance: guidance
-            }), retryAfter);
-          }
-        }
-        const detail = response.status < 500 || preserveStructuredError ? apiErrorDetail(payload, this.apiKey) : '';
-        if (preserveStructuredError && typeof payload?.code === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(payload.code)) {
-          throw withRetryAfter(new PalatialApiError(`${reason} (HTTP ${response.status}).${detail}`, {
-            http_status: response.status, code: payload.code,
-            ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
-            ...(typeof payload.correlationId === 'string' && /^[A-Za-z0-9._:-]{1,192}$/.test(payload.correlationId) ? { correlationId: payload.correlationId } : {}),
-            ...(typeof payload.hint === 'string' ? { hint: safeMessage(new Error(payload.hint), this.apiKey).slice(0, 2000) } : {}),
-            ...(typeof payload.remedy === 'string' ? { remedy: safeMessage(new Error(payload.remedy), this.apiKey).slice(0, 2000) } : {}),
-            ...(typeof payload.assetId === 'string' && assetIdSchema.safeParse(payload.assetId).success ? { assetId: payload.assetId, asset_id: payload.assetId } : {}),
-            ...(typeof payload.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(payload.reason) ? { reason: payload.reason } : {}),
-            ...(typeof payload.expected_head === 'string' && /^sha256:[a-f0-9]{64}$/.test(payload.expected_head) ? { expected_head: payload.expected_head } : {}),
-            ...(payload.next_message && typeof payload.next_message === 'object' && !Array.isArray(payload.next_message) ? { next_message: safeBillingValue(payload.next_message, this.apiKey) } : {})
-          }), retryAfter);
-        }
-        const error = new Error(`${reason} (HTTP ${response.status}).${detail}${method !== 'GET' && response.status >= 500 ? ' Submission outcome is uncertain; inspect your workspace before retrying.' : ''}`);
-        error.status = response.status;
-        throw withRetryAfter(error, retryAfter);
+        throw this.apiError(response.status, payload, response.headers.get('retry-after'), { method, route, structuredErrors });
       }
       if (raw) return response;
-      try { return sanitizeBillingFields(await response.json(), this.apiKey); } catch { throw Object.assign(new Error('Palatial returned an invalid JSON response. For a create request, inspect your workspace before submitting again.'), { invalidResponse: true }); }
+      let payload;
+      try { payload = sanitizeBillingFields(await response.json(), this.apiKey); } catch { throw Object.assign(new Error('Palatial returned an invalid JSON response. For a create request, inspect your workspace before submitting again.'), { invalidResponse: true }); }
+      if (respondAsync && response.status === 202 && typeof payload?.operation?.status_url === 'string') {
+        return await this.awaitOperation(payload, response.headers.get('retry-after'), { method, route, structuredErrors, onAccepted });
+      }
+      return payload;
     } finally { transfer?.close(); }
+  }
+
+  /** The Error a refused request (or a failed operation's stored error envelope) is surfaced as. */
+  apiError(status, payload, retryAfter, { method = 'GET', route = '', structuredErrors = false } = {}) {
+    const preserveStructuredError = structuredErrors || route === 'assets/create/auto';
+    const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: 'Access denied or insufficient credits', 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[status] || 'Service request failed';
+    if ([402, 403, 409].includes(status)) {
+      const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+      const errorDetails = body.error && typeof body.error === 'object' && !Array.isArray(body.error) ? body.error : {};
+      const nestedDetails = errorDetails.details && typeof errorDetails.details === 'object' && !Array.isArray(errorDetails.details) ? errorDetails.details : {};
+      const record = { ...body, ...errorDetails, ...nestedDetails };
+      if (['insufficient_tokens', 'insufficient_credits'].includes(record.code)) {
+        const metadata = safeBillingValue(billingMetadata(record), this.apiKey);
+        const guidance = rejectedCreditGuidance(record, this.base.origin, route === 'assets/create' || route.startsWith('assets/create/'));
+        const tokens = Object.fromEntries(['balance', 'required', 'shortfall']
+          .filter(key => Number.isFinite(record.tokens?.[key]) && (key === 'balance' || record.tokens[key] >= 0))
+          .map(key => [key, record.tokens[key]]));
+        return withRetryAfter(new PalatialApiError(`Insufficient credits (HTTP ${status}). ${guidance.message}`, {
+          // Routes with structured errors keep the server's own refusal reason; billing_guidance.reason still names the credit kind.
+          http_status: status, code: record.code,
+          reason: structuredErrors && typeof record.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(record.reason) ? record.reason : guidance.reason,
+          ...(typeof record.billingMode === 'string' ? { billingMode: safeBillingValue(record.billingMode, this.apiKey) } : {}),
+          ...(Object.keys(tokens).length ? { tokens } : {}),
+          ...metadata, billing_guidance: guidance
+        }), retryAfter);
+      }
+    }
+    const detail = status < 500 || preserveStructuredError ? apiErrorDetail(payload, this.apiKey) : '';
+    if (preserveStructuredError && typeof payload?.code === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(payload.code)) {
+      return withRetryAfter(new PalatialApiError(`${reason} (HTTP ${status}).${detail}`, {
+        http_status: status, code: payload.code,
+        ...(typeof payload.retryable === 'boolean' ? { retryable: payload.retryable } : {}),
+        ...(typeof payload.correlationId === 'string' && /^[A-Za-z0-9._:-]{1,192}$/.test(payload.correlationId) ? { correlationId: payload.correlationId } : {}),
+        ...(typeof payload.hint === 'string' ? { hint: safeMessage(new Error(payload.hint), this.apiKey).slice(0, 2000) } : {}),
+        ...(typeof payload.remedy === 'string' ? { remedy: safeMessage(new Error(payload.remedy), this.apiKey).slice(0, 2000) } : {}),
+        ...(typeof payload.assetId === 'string' && assetIdSchema.safeParse(payload.assetId).success ? { assetId: payload.assetId, asset_id: payload.assetId } : {}),
+        ...(typeof payload.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(payload.reason) ? { reason: payload.reason } : {}),
+        ...(typeof payload.expected_head === 'string' && /^sha256:[a-f0-9]{64}$/.test(payload.expected_head) ? { expected_head: payload.expected_head } : {}),
+        ...(payload.next_message && typeof payload.next_message === 'object' && !Array.isArray(payload.next_message) ? { next_message: safeBillingValue(payload.next_message, this.apiKey) } : {})
+      }), retryAfter);
+    }
+    const error = new Error(`${reason} (HTTP ${status}).${detail}${method !== 'GET' && status >= 500 ? ' Submission outcome is uncertain; inspect your workspace before retrying.' : ''}`);
+    error.status = status;
+    return withRetryAfter(error, retryAfter);
+  }
+
+  /**
+   * Waits for an operation this client started (202 + status_url) and answers what the synchronous
+   * route would have: the operation's result, or the error it failed with. The 202 proves the server
+   * accepted the request, so anything else that ends the wait (a refused or lost status read, a missing
+   * result, the deadline) is an unknown outcome carrying the operation's ids, never a refusal. Status
+   * reads are GETs and may repeat; the start itself is never resent.
+   */
+  async awaitOperation(started, retryAfter, { method, route, structuredErrors, onAccepted } = {}) {
+    const { operation: first, replayed: _replayed, ...domain } = started;
+    const statusUrl = first.status_url;
+    const ids = {
+      ...(typeof first.id === 'string' ? { operation_id: first.id } : {}), status_url: statusUrl,
+      ...Object.fromEntries(Object.entries(domain).filter(([key, value]) => /^(asset_?id|id|scene_id)$/i.test(key) && typeof value === 'string' && value.length <= 128))
+    };
+    const unknown = (code, message) => new PalatialApiError(`${message} The request was accepted and was not resubmitted; inspect your workspace (operation ${ids.operation_id ?? 'unknown'}) before submitting again.`, { code, ...ids });
+    if (onAccepted) await onAccepted(ids);
+    let operation = first;
+    const clock = () => (this.now ? this.now() : Date.now());
+    const budget = this.hostTimeoutMs ? Math.min(this.operationTimeoutMs, Math.max(this.hostTimeoutMs - 10000, 0)) : this.operationTimeoutMs;
+    const deadline = clock() + budget;
+    let failedReads = 0;
+    for (;;) {
+      if (operation?.state === 'succeeded') {
+        if (operation.result === undefined || operation.result === null) throw unknown('OPERATION_RESULT_MISSING', 'The operation finished without a result.');
+        return sanitizeBillingFields(operation.result, this.apiKey);
+      }
+      if (operation?.state === 'failed') {
+        const envelope = operation.error && typeof operation.error === 'object' ? operation.error : {};
+        const status = Number.isInteger(envelope.statusCode) && envelope.statusCode >= 400 && envelope.statusCode < 600 ? envelope.statusCode : 500;
+        // The same error the synchronous route would have thrown, plus the operation's ids.
+        throw Object.assign(this.apiError(status, envelope, null, { method, route, structuredErrors }), ids);
+      }
+      if (operation?.state === 'cancelled') throw new PalatialApiError('The operation was cancelled before it finished.', { code: 'OPERATION_CANCELLED', ...ids });
+      const seconds = Number(retryAfter);
+      const wait = Math.min(Math.max(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 2000, 500), 60000);
+      if (clock() + wait > deadline) throw unknown('OPERATION_STILL_RUNNING', `The operation is still running after ${Math.round(budget / 1000)} s.`);
+      await this.sleep(wait);
+      try {
+        const response = await this.request(statusUrl, { raw: true, structuredErrors: true });
+        if (response.status !== 200) {
+          await response.body?.cancel().catch(() => {});
+          throw Object.assign(new Error(`Status read answered HTTP ${response.status}.`), { transport: true });
+        }
+        operation = await response.json();
+        retryAfter = response.headers.get('retry-after');
+        failedReads = 0;
+      } catch (error) {
+        const status = error?.http_status ?? error?.status;
+        const transient = error?.transport || error instanceof SyntaxError || ['TimeoutError', 'AbortError'].includes(error?.name) || status === 429 || (status >= 500 && status < 600);
+        if (!transient || ++failedReads > 5) throw unknown('OPERATION_OUTCOME_UNKNOWN', `Its status could not be read (${safeMessage(error, this.apiKey).slice(0, 200)}).`);
+        retryAfter = error?.retryAfter ?? null;
+      }
+    }
   }
 
   createScene(input) { return createScene(this, input); }
@@ -689,15 +760,17 @@ export class PalatialClient {
     await writeFile(requestReceipt, JSON.stringify(intent, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     let result;
     try {
-      result = await this.request(source === 'files' ? 'assets/create' : `assets/create/${{ text: 'texttosim', image: 'imagetosim', cad: 'cadtosim' }[source]}`, { method: 'POST', body,
+      result = await this.request(source === 'files' ? 'assets/create' : `assets/create/${{ text: 'texttosim', image: 'imagetosim', cad: 'cadtosim' }[source]}`, { method: 'POST', body, respondAsync: true,
         // A body of up to 90 MB, or referenced uploads the server reads first, can take longer than a JSON call.
-        ...(body instanceof FormData ? { timeoutMs: createUploadTimeoutMs } : {}) });
+        ...(body instanceof FormData ? { timeoutMs: createUploadTimeoutMs } : {}),
+        // Accepted: the receipt names the operation so an interrupted wait can be followed up.
+        onAccepted: ids => writeFile(requestReceipt, JSON.stringify({ ...intent, status: 'accepted_running', ...ids }, null, 2) + '\n', { mode: 0o600 }).catch(() => {}) });
     } catch (error) {
       // A 4xx rejection is definitive, unlike a lost response.
       const httpStatus = error.http_status ?? error.status;
       if (httpStatus >= 400 && httpStatus < 500) {
         try {
-          await writeFile(requestReceipt, JSON.stringify({ ...intent, status: 'rejected', http_status: httpStatus, error: safeMessage(error, this.apiKey), ...(error instanceof PalatialApiError ? { rejection: error.toJSON() } : {}) }, null, 2) + '\n', { mode: 0o600 });
+          await writeFile(requestReceipt, JSON.stringify({ ...intent, status: 'rejected', http_status: httpStatus, ...(error.operation_id ? { operation_id: error.operation_id, status_url: error.status_url } : {}), error: safeMessage(error, this.apiKey), ...(error instanceof PalatialApiError ? { rejection: error.toJSON() } : {}) }, null, 2) + '\n', { mode: 0o600 });
         } catch {
           throw errorWithContext(error, ` Local receipt could not be updated: ${requestReceipt}. This create was rejected; do not treat the stale receipt as evidence of acceptance.`, this.apiKey);
         }
@@ -826,7 +899,7 @@ export class PalatialClient {
     const { request_id, ...body } = variantBatchSchema.parse(input);
     return this.request(`assets/${assetId}/variant-batches`, {
       method: 'POST', body, idempotencyKey: request_id,
-      timeoutMs: this.autoTimeoutMs, structuredErrors: true
+      timeoutMs: this.autoTimeoutMs, structuredErrors: true, respondAsync: true
     });
   }
 
@@ -882,17 +955,18 @@ export class PalatialClient {
     // Reserve the destination before requesting an export.
     const file = await open(destination, 'wx', 0o600);
     let complete = false;
+    // A large export may take minutes; only a stalled transfer is abandoned.
+    const controller = new AbortController();
+    let idleTimer;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(new Error('Export download timed out without progress.')), 120000);
+      idleTimer.unref?.();
+    };
     try {
-      let response = await this.request(`assets/${assetId}/media/export`, { raw: true });
-      for (let hop = 0; response.status >= 300 && response.status < 400; hop++) {
-        if (hop >= 5) throw new Error('Too many export redirects.');
-        const location = response.headers.get('location');
-        if (!location) throw new Error('Export redirect is missing a URL.');
-        const url = new URL(location, response.url || new URL(`assets/${assetId}/media/export`, this.base));
-        if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Export download requires a credential-free HTTPS URL.');
-        const sameApi = url.origin === this.base.origin && url.pathname.startsWith(this.base.pathname);
-        response = await this.fetch(url, { redirect: 'manual', headers: sameApi ? { 'x-api-key': this.apiKey } : {}, signal: AbortSignal.timeout(120000) });
-      }
+      armIdle();
+      const { response } = await openDownload(this, `assets/${assetId}/media/export`, { signal: controller.signal });
+      if (!response) throw new Error('Export endpoint returned a document instead of an archive.');
       if (!response.ok || !response.body) throw new Error(`Export download failed (HTTP ${response.status}).`);
       const mime = response.headers.get('content-type') || '';
       if (/json|text\/html/i.test(mime)) throw new Error('Export endpoint returned a document instead of an archive.');
@@ -900,6 +974,7 @@ export class PalatialClient {
       let bytes = 0;
       let signature = Buffer.alloc(0);
       for await (const chunk of response.body) {
+        armIdle();
         bytes += chunk.byteLength;
         if (bytes > this.maxDownloadBytes) throw new Error('Export exceeds the 2 GiB client download limit.');
         if (signature.length < 4) signature = Buffer.concat([signature, Buffer.from(chunk)]).subarray(0, 4);
@@ -915,6 +990,8 @@ export class PalatialClient {
     } catch (error) {
       throw errorWithContext(error, ' No automatic export retry was made. Export itself does not consume tokens.' + (current.status === 'PROCESSING_FAILED' ? ' Any available export may be partial or unvalidated. Reprocessing uses per-stage completion billing and requires confirmation.' : ''), this.apiKey);
     } finally {
+      clearTimeout(idleTimer);
+      if (!complete) controller.abort();
       await file.close();
       if (!complete) await unlink(destination).catch(() => {});
     }

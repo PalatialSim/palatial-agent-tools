@@ -97,7 +97,7 @@ export async function createAuto(client, input) {
   const body = await requestBody(p);
   // Media intake and the selector's bounded model retry need more time than a
   // status read. Ordinary create/read calls retain their existing deadline.
-  if (p.dryRun) return client.request('assets/create', { method: 'POST', body, timeoutMs: client.autoTimeoutMs, structuredErrors: true });
+  if (p.dryRun) return client.request('assets/create', { method: 'POST', body, timeoutMs: client.autoTimeoutMs, structuredErrors: true, respondAsync: true });
   const requestId = p.request_id || randomUUID();
   // A receipt is written before submission so a lost response cannot lose the
   // server's idempotency identity. URLs and local source paths stay out of it.
@@ -107,13 +107,14 @@ export async function createAuto(client, input) {
   await writeFile(receipt, JSON.stringify(intent, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   let result;
   try {
-    result = await client.request('assets/create', { method: 'POST', body, idempotencyKey: requestId, timeoutMs: client.autoTimeoutMs, structuredErrors: true });
+    result = await client.request('assets/create', { method: 'POST', body, idempotencyKey: requestId, timeoutMs: client.autoTimeoutMs, structuredErrors: true, respondAsync: true,
+      onAccepted: ids => writeFile(receipt, JSON.stringify({ ...intent, status: 'accepted_running', ...ids }, null, 2) + '\n', { mode: 0o600 }).catch(() => {}) });
   } catch (error) {
     error.request_id = requestId;
     error.receipt_file = receipt;
     const httpStatus = error.http_status ?? error.status;
     if (httpStatus >= 400 && httpStatus < 500) {
-      try { await writeFile(receipt, JSON.stringify({ ...intent, status: 'rejected', http_status: httpStatus, ...(typeof error.code === 'string' ? { code: error.code } : {}) }, null, 2) + '\n', { mode: 0o600 }); }
+      try { await writeFile(receipt, JSON.stringify({ ...intent, status: 'rejected', http_status: httpStatus, ...(error.operation_id ? { operation_id: error.operation_id, status_url: error.status_url } : {}), ...(typeof error.code === 'string' ? { code: error.code } : {}) }, null, 2) + '\n', { mode: 0o600 }); }
       catch { error.message += ' The local rejection receipt could not be updated.'; }
     }
     error.message += ` Preserve request_id=${requestId} and replay the same inputs with that ID to recover this submission. Recovery receipt: ${receipt}`;

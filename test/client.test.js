@@ -413,6 +413,24 @@ test('export strips API credentials on storage redirect, streams ZIP, and caches
   assert.ok(!stored.includes(secret));
 });
 
+test('export follows a JSON presigned url without the API key and keeps the transfer alive while it progresses', async t => {
+  const calls = [];
+  const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
+  const { dir, client } = await fixture(t, async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).endsWith('/status')) return json({ status: { status: 'READY' } });
+    if (String(url).endsWith('/export')) return json({ url: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/e.zip?X-Amz-Signature=s', expiresAt: '2026-12-21T00:05:00Z' });
+    assert.ok(init.signal instanceof AbortSignal && !init.signal.aborted);
+    return new Response(zip, { headers: { 'Content-Type': 'application/zip' } });
+  });
+  const receipt = await client.download('asset-json', dir);
+  assert.equal(receipt.bytes, zip.length);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1].init.headers['x-api-key'], secret);
+  assert.deepEqual(calls[2].init.headers, {});
+  assert.ok(!(await readFile(receipt.receipt_file, 'utf8')).includes('X-Amz-Signature'));
+});
+
 test('failed export requires explicit confirmation before requesting a partial package', async t => {
   const calls = [];
   const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
@@ -880,4 +898,123 @@ test('generic requests no longer replay RUN_RETRY_STARTING: only audited Agent t
   const form = new FormData(); form.append('requestId', 'r-1');
   await assert.rejects(client.request('assets/create', { method: 'POST', body: form, idempotencyKey: 'r-1', structuredErrors: true }), error => error.code === 'RUN_RETRY_STARTING');
   assert.equal(calls.length, 3);
+});
+
+const operationId = '0f8e2a52-3c1b-4d6e-9a7f-1b2c3d4e5f60';
+const statusUrl = `/api/v1/external/operations/${operationId}`;
+const operation = (state, extra = {}) => ({ id: operationId, kind: 'asset.create', state, status_url: statusUrl, created_at: '2026-12-21T00:00:00Z', updated_at: '2026-12-21T00:00:00Z', ...extra });
+
+test('a create answered 202 + status_url is polled to the same result shape, honouring Retry-After, without resending', async t => {
+  const calls = [], sleeps = [];
+  let reads = 0;
+  const { client } = await fixture(t, async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (init.method === 'POST') return new Response(JSON.stringify({ operation: operation('running'), replayed: false }), { status: 202, headers: { 'Content-Type': 'application/json', Location: statusUrl, 'Retry-After': '3', 'Preference-Applied': 'respond-async' } });
+    reads++;
+    if (reads === 1) return new Response('upstream', { status: 503 }); // a lost status read is read again
+    if (reads === 2) return new Response(JSON.stringify(operation('running', { progress: { phase: 'intake' } })), { headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } });
+    return json(operation('succeeded', { result: { id: 'asset-async', status: { status: 'SUBMITTED' } } }));
+  }, { sleep: async ms => { sleeps.push(ms); } });
+  const result = await client.create(basic);
+  assert.equal(result.asset_id, 'asset-async');
+  assert.equal(result.status, 'SUBMITTED');
+  assert.equal(calls[0].init.headers.Prefer, 'respond-async');
+  assert.equal(calls.filter(call => call.init.method === 'POST').length, 1);
+  assert.deepEqual(calls.slice(1).map(call => new URL(call.url).pathname), Array(3).fill(statusUrl));
+  assert.ok(calls.slice(1).every(call => call.init.headers['x-api-key'] === secret && call.init.method === 'GET'));
+  assert.deepEqual(sleeps, [3000, 2000, 1000]);
+  assert.equal(JSON.parse(await readFile(result.receipt_file)).asset_id, 'asset-async');
+});
+
+test('a synchronous answer to Prefer: respond-async is used unchanged', async t => {
+  const { client } = await fixture(t, async () => json({ id: 'asset-sync', status: 'SUBMITTED' }, 201), { sleep: async () => assert.fail('nothing to poll') });
+  assert.equal((await client.create(basic)).asset_id, 'asset-sync');
+});
+
+test('a failed operation surfaces its stored error like the synchronous refusal', async t => {
+  const { client } = await fixture(t, async (_url, init) => init.method === 'POST'
+    ? new Response(JSON.stringify({ operation: operation('running') }), { status: 202, headers: { 'Content-Type': 'application/json' } })
+    : json(operation('failed', { error: { statusCode: 422, code: 'MESH_UNREADABLE', message: 'The mesh could not be read.', correlationId: 'corr-1' } })), { sleep: async () => {} });
+  let receiptFile;
+  await assert.rejects(client.create(basic), error => {
+    // create() surfaces refusals as the synchronous route does: status and the server's code in the message.
+    assert.equal(error.status, 422);
+    assert.match(error.message, /MESH_UNREADABLE: The mesh could not be read/);
+    assert.equal(error.operation_id, operationId);
+    assert.match(error.message, /Rejected submission receipt/);
+    receiptFile = error.message.match(/Rejected submission receipt: (.+)$/)[1];
+    return true;
+  });
+  const receipt = JSON.parse(await readFile(receiptFile, 'utf8'));
+  assert.equal(receipt.status, 'rejected');
+  assert.equal(receipt.operation_id, operationId);
+});
+
+test('after a 202, a refused or lost status read is an unknown outcome recorded with the operation, never a rejection', async t => {
+  for (const statusRead of [
+    () => json({ statusCode: 404, code: 'OPERATION_NOT_FOUND', message: 'gone' }, 404),
+    () => json({ statusCode: 401, code: 'API_KEY_INVALID', message: 'rotated' }, 401),
+    () => new Response('slow down', { status: 429, headers: { 'Retry-After': '0' } }),
+    () => new Response(null, { status: 302, headers: { Location: 'https://elsewhere.example/x' } }),
+    () => json(operation('succeeded')) // finished without a result
+  ]) {
+    let posts = 0;
+    const { client } = await fixture(t, async (_url, init) => {
+      if (init.method === 'POST') { posts++; return new Response(JSON.stringify({ operation: operation('running'), asset_id: 'asset-accepted' }), { status: 202, headers: { 'Content-Type': 'application/json', 'Retry-After': 'soon' } }); }
+      return statusRead();
+    }, { sleep: async () => {} });
+    let receiptFile;
+    await assert.rejects(client.create(basic), error => {
+      assert.ok(['OPERATION_OUTCOME_UNKNOWN', 'OPERATION_RESULT_MISSING'].includes(error.code), error.code);
+      assert.equal(error.http_status, undefined);
+      assert.equal(error.operation_id, operationId);
+      assert.equal(error.asset_id, 'asset-accepted');
+      assert.match(error.message, /Recovery receipt: (.+)$/);
+      receiptFile = error.message.match(/Recovery receipt: (.+)$/)[1];
+      return true;
+    });
+    const receipt = JSON.parse(await readFile(receiptFile, 'utf8'));
+    assert.equal(receipt.status, 'accepted_running');
+    assert.equal(receipt.operation_id, operationId);
+    assert.equal(receipt.status_url, statusUrl);
+    assert.equal(posts, 1);
+  }
+});
+
+test('a cancelled operation and a failure without a status code are surfaced with the operation id', async t => {
+  for (const [final, check] of [
+    [operation('cancelled'), error => error.code === 'OPERATION_CANCELLED'],
+    [operation('failed', { error: { code: 'OPERATION_INTERRUPTED', message: 'replica lost' } }), error => error.status === 500 && /outcome is uncertain/.test(error.message)]
+  ]) {
+    const { client } = await fixture(t, async (_url, init) => init.method === 'POST'
+      ? new Response(JSON.stringify({ operation: operation('running') }), { status: 202, headers: { 'Content-Type': 'application/json' } })
+      : json(final), { sleep: async () => {} });
+    await assert.rejects(client.create(basic), error => check(error) && error.operation_id === operationId);
+  }
+});
+
+test('an operation still running at the deadline is reported with its ids and never resubmitted', async t => {
+  let now = 0, posts = 0;
+  const { client } = await fixture(t, async (_url, init) => {
+    if (init.method === 'POST') { posts++; return new Response(JSON.stringify({ operation: operation('running'), asset_id: 'asset-slow' }), { status: 202, headers: { 'Content-Type': 'application/json', 'Retry-After': '2' } }); }
+    return new Response(JSON.stringify(operation('running')), { headers: { 'Content-Type': 'application/json', 'Retry-After': '2' } });
+  }, { sleep: async ms => { now += ms; }, now: () => now, operationTimeoutMs: 10000 });
+  await assert.rejects(client.create(basic), error => {
+    assert.equal(error.code, 'OPERATION_STILL_RUNNING');
+    assert.equal(error.operation_id, operationId);
+    assert.equal(error.asset_id, 'asset-slow');
+    assert.match(error.message, /Recovery receipt/);
+    return true;
+  });
+  assert.equal(posts, 1);
+});
+
+test('a status_url outside the configured API is never read with the key', async t => {
+  const calls = [];
+  const { client } = await fixture(t, async (url, init) => {
+    calls.push(String(url));
+    return new Response(JSON.stringify({ operation: { ...operation('running'), status_url: 'https://elsewhere.example/api/v1/external/operations/x' } }), { status: 202, headers: { 'Content-Type': 'application/json' } });
+  }, { sleep: async () => {} });
+  await assert.rejects(client.create(basic), /outside the configured API/);
+  assert.equal(calls.length, 1);
 });
