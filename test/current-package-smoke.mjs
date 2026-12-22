@@ -43,7 +43,7 @@ try {
   try {
     assert.equal(client.getServerVersion().version, VERSION);
     const tools = (await client.listTools()).tools;
-    assert.deepEqual(tools.map(tool => tool.name), ['palatial_check_connection', 'palatial_agent', 'palatial_preview_asset', 'palatial_preview_part', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export', 'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene']);
+    assert.deepEqual(tools.map(tool => tool.name), ['palatial_check_connection', 'palatial_agent', 'palatial_preview_asset', 'palatial_preview_status', 'palatial_preview_part', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export', 'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene']);
     const agent = tools.find(tool => tool.name === 'palatial_agent');
     assert.match(agent.description, /300 MiB.*314572800 bytes.*Mad Max/);
     assert.match(agent.inputSchema.properties.files.description, /300 MiB.*100 MiB/);
