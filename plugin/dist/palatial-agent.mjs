@@ -38822,8 +38822,7 @@ var StdioServerTransport = class {
 };
 
 // src/version.js
-import { readFileSync } from "node:fs";
-var VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+var VERSION = true ? "0.1.26" : JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 // src/mcp.js
 var dropUndefined = (value) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== void 0));
@@ -39184,7 +39183,7 @@ var SHIPPED_FILES = {
 var SKILL_NAME = "palatial";
 var OWNER = "@palatial/agent-tools";
 var OWNER_FILE = ".palatial-agent-tools.json";
-var SKILL_ROOT = new URL("../skills/palatial/", import.meta.url);
+var SKILL_ROOT = new URL(true ? "../skills/palatial/" : "../plugin/skills/palatial/", import.meta.url);
 var GUIDE_TOPICS = [
   { topic: "overview", file: "SKILL.md", title: "Palatial asset generation", description: "Workflow, credit rules, automatic route selection and explicit generation modes." },
   { topic: "parameters", file: "references/parameters.md", title: "Create request parameters", description: "Every create parameter, its default, the sources that accept it, and the rules that reject a request." },

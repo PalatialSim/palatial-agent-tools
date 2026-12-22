@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.25** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
+Package **0.1.26** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -100,7 +100,7 @@ Five MCP tools, JavaScript methods and CLI commands cover scene generation (work
 - Scene downloads default to the accepted simulator export ZIP (`kind: "simulator"`). Set `checkpoint: true` / `kind: "checkpoint"` (`--checkpoint`) for the current viewing/editing checkpoint ZIP, `viewer: true` / `kind: "viewer"` (`--viewer`) for the delivered `scene.glb` viewer model, or `draft_views: true` / `kind: "draft_views"` (`--draft-views` or `scene-draft-views`) to download customer-safe `latest_draft.views[]` preview PNGs to `output_dir`. An optional `version` (`--scene-version`) pins an exact SHA-256 digest and otherwise defaults to the active version; the client always uses fixed same-origin routes and verifies `ETag`, `Content-Length`, file signature, and SHA-256.
 - `answerScene`, `recoverScene` and `retrySceneStart` are deprecated aliases of `messageScene` and keep working; `answerScene` and `recoverScene` need `confirm_spend: true` when they continue a scene that ended.
 
-See `skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes`) for the full workflow.
+See `plugin/skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes`) for the full workflow.
 
 ## Install and configure
 
@@ -131,7 +131,7 @@ If you registered Palatial with `palatial-agent setup` before, remove that regis
 ### Command line and manual registration
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.25/palatial-agent-tools-0.1.25.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.26/palatial-agent-tools-0.1.26.tgz
 palatial-agent login
 palatial-agent doctor
 palatial-agent setup --client codex
@@ -169,8 +169,9 @@ npm run test:package
 npm run build:plugin
 ```
 
-The repository root is the plugin for both clients: `.claude-plugin/`, `.codex-plugin/` and `.agents/plugins/` describe it, and all of them use `skills/` and the bundled server `dist/palatial-agent.mjs`.
-Run `npm run build:plugin` and commit `dist/` after changing `bin/` or `src/`; CI fails when they differ.
+`plugin/` is everything a plugin user installs, for both clients: manifests, icon, skill and the bundled server `plugin/dist/palatial-agent.mjs`.
+The repository is also the marketplace: `.claude-plugin/marketplace.json` for Claude Code and `.agents/plugins/marketplace.json` for Codex.
+Run `npm run build:plugin` and commit `plugin/dist/` after changing `bin/` or `src/`; CI fails when they differ.
 Keep the version in `package.json` and both `plugin.json` files equal: clients install an update only when the plugin version changes.
 
 The normal `v*` Git tag workflow verifies package/tag version equality, runs checks, packs the tarball and publishes it with a SHA-256 checksum.

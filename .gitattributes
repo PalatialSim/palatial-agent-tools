@@ -1,2 +1,2 @@
 # Built from bin/ and src/ by npm run build:plugin.
-dist/palatial-agent.mjs linguist-generated=true text eol=lf
+plugin/dist/palatial-agent.mjs linguist-generated=true text eol=lf

@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "palatial",
   "displayName": "Palatial",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
   "author": {
     "name": "Palatial",
@@ -20,6 +20,8 @@
     "mujoco",
     "openusd"
   ],
+  "icon": "./assets/icon.png",
+  "privacyPolicyUrl": "https://palatial.cloud/privacy-policy",
   "mcpServers": {
     "palatial": {
       "command": "node",

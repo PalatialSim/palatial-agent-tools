@@ -13,7 +13,8 @@ import { SHIPPED_FILES } from './shipped-skill-files.js';
 export const SKILL_NAME = 'palatial';
 const OWNER = '@palatial/agent-tools';
 const OWNER_FILE = '.palatial-agent-tools.json';
-const SKILL_ROOT = new URL('../skills/palatial/', import.meta.url);
+// The package keeps the skill inside the plugin folder; the plugin's own server is already in it.
+const SKILL_ROOT = new URL(typeof PALATIAL_BUNDLE_VERSION === 'string' ? '../skills/palatial/' : '../plugin/skills/palatial/', import.meta.url);
 
 export const GUIDE_TOPICS = [
   { topic: 'overview', file: 'SKILL.md', title: 'Palatial asset generation', description: 'Workflow, credit rules, automatic route selection and explicit generation modes.' },

@@ -10,7 +10,7 @@ import { createSchema, mcpCreateSchema } from '../src/client.js';
 import { createServer } from '../src/mcp.js';
 import { GUIDE_TOPICS, readGuide, claudeSkillDirectory, installClaudeSkill, refreshClaudeSkill } from '../src/guide.js';
 
-const guideFile = file => readFile(new URL(`../skills/palatial/${file}`, import.meta.url), 'utf8');
+const guideFile = file => readFile(new URL(`../plugin/skills/palatial/${file}`, import.meta.url), 'utf8');
 
 function parameterRows(text) {
   const rows = new Map();
