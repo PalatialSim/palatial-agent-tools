@@ -229,3 +229,19 @@ test('automatic description transport preserves text beyond older client limits'
   }, dir);
   await client.createAuto({ description, dryRun: true });
 });
+
+test('automatic create follows a 202 operation to the same receipt', async t => {
+  const receiptDir = await directory(t);
+  const statusUrl = '/api/v1/external/operations/0f8e2a52-3c1b-4d6e-9a7f-1b2c3d4e5f61';
+  const seen = [];
+  const client = new PalatialClient({ apiKey: 'test-key', baseUrl: 'https://dev.example/api/v1/external/', receiptDir, sleep: async () => {}, fetchImpl: async (url, init) => {
+    seen.push({ path: new URL(url).pathname, method: init.method, prefer: init.headers.Prefer });
+    if (init.method === 'POST') return response({ operation: { id: 'op', state: 'running', status_url: statusUrl } }, 202);
+    return response({ id: 'op', state: 'succeeded', status_url: statusUrl, result: { id: 'asset-auto-async', selection } });
+  } });
+  const created = await client.createAuto({ description: 'A rigid storage bin', request_id: requestId });
+  assert.equal(created.asset_id, 'asset-auto-async');
+  assert.equal(created.request_id, requestId);
+  assert.deepEqual(seen.map(call => [call.method, call.path]), [['POST', '/api/v1/external/assets/create'], ['GET', statusUrl]]);
+  assert.equal(seen[0].prefer, 'respond-async');
+});
