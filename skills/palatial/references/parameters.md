@@ -101,7 +101,7 @@ not the preference alone, when describing the result.
 | `datasheet_path` | path to a PDF | none | `cad` | Optional specification sheet. |
 | `files` | 1 to 60 entries, each a `path` and an optional `purpose` | none | `files` | Every input in one list: PNG, JPEG or WebP photos, 3D files and PDF datasheets. `purpose` applies to 3D files only: `exact_geometry` (keep this shape; the CAD build; at most one, with up to one photo and one PDF), `shape_reference` (a GLB, STEP, OBJ, STL or PLY file of at most 96 MiB, and at most 96 MiB together with photos, guiding a Mad Max build, converted to GLB when needed; needs `mode: mad_max`), or `unused`. Omitted purposes follow the Dashboard rules: a lone 3D file, or one that can only be built as-is, is `exact_geometry`; a GLB, STEP, OBJ, STL or PLY file with photos must be declared. `video_path` may accompany photos; PDFs need an `exact_geometry` file. File names must be distinct. |
 
-Explicit-mode local input must be a nonempty regular file of at most 256 MiB (300 MiB for video). References must be
+Explicit-mode local input must be a nonempty regular file of at most 400 MiB, and all files of one request at most 400 MiB together (300 MiB for video). The client sends large files to Palatial storage first and names them in the request, so no single request exceeds the 100 MB edge limit. References must be
 PNG, JPEG, or WebP; datasheets must be PDF.
 
 ## What to build

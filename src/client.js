@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
-import { mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { createRoute, modeFields, validateMode } from './create-modes.js';
@@ -9,6 +9,7 @@ import { createScene, getScene, messageScene, listScenes, answerScene, cancelSce
 import { createAuto, automaticCreateInput } from './auto-create.js';
 import { progressUpload } from './upload-progress.js';
 import { openDownload } from './downloads.js';
+import { inlineBodyMaxBytes, uploadFile } from './uploads.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
 import { submitAgentTurn, hostTimeoutMs as configuredHostTimeoutMs } from './agent-turn.js';
 import { agentFileMaxBytes, agentVideoMaxBytes, agentVideoMaxSeconds, agentVideoLimitMessage, isAgentVideo } from './agent-file-limits.js';
@@ -182,6 +183,15 @@ export function mcpCreateInput(input) {
   if (p.parameters?.collision_quality === 'auto') delete p.parameters.collision_quality;
   return p;
 }
+
+/** One create input other than a product video, and all files of one create request (inline and uploaded). */
+export const createFileMaxBytes = 400 * 1024 ** 2;
+export const createRequestMaxBytes = 400 * 1024 ** 2;
+const createUploadTimeoutMs = 10 * 60000;
+/** The Mad Max reference mesh and shape-guide limit the create routes enforce. */
+const referenceMeshMaxBytes = 96 * 1024 ** 2;
+/** Fields that take several files: their upload ids are always sent as a list. */
+const repeatedFields = new Set(['file', 'files']);
 
 const DIRECT_MESH_EXTENSIONS = new Set(['.obj', '.glb', '.gltf', '.stl', '.ply', '.fbx']);
 const SHAPE_REFERENCE_EXTENSIONS = new Set(['.glb', '.step', '.stp', '.obj', '.stl', '.ply']);
@@ -673,6 +683,7 @@ export class PalatialClient {
     const p = validateCreate(input);
     if (p.mode === 'auto') return this.createAuto(automaticCreateInput(p));
     const { source, image_path, image_paths, views, mesh_path, datasheet_path, video_path, reference_mesh_path, files, ...parameters } = p;
+    const requestId = randomUUID();
     let body = parameters;
     if (source !== 'text' || reference_mesh_path) {
       body = new FormData();
@@ -680,19 +691,23 @@ export class PalatialClient {
         if (value === undefined) continue;
         for (const item of Array.isArray(value) ? value : [value]) body.append(key, typeof item === 'object' ? JSON.stringify(item) : String(item));
       }
+      // Every file is checked before any byte moves; the body is assembled once the transport is chosen.
+      const inputs = [];
       const addFile = async (field, filename, kind) => {
-        const absolute = path.resolve(filename);
-        const ext = path.extname(absolute).toLowerCase();
+        // Inline and uploaded files read the same file: a link is followed once, here.
+        const name = path.basename(path.resolve(filename));
+        const absolute = await realpath(path.resolve(filename));
+        const ext = path.extname(name).toLowerCase();
         if (kind === 'image' && !['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) throw new Error('Reference images must be PNG, JPEG, or WebP.');
         if (kind === 'pdf' && ext !== '.pdf') throw new Error('Datasheets must be PDF.');
         if (kind === 'video' && !['.mp4', '.mov'].includes(ext)) throw new Error('Product videos must be MP4 or MOV.');
         if (kind === 'reference_mesh' && ext !== '.glb') throw new Error('Mad Max reference meshes must be GLB.');
-        if (kind === 'any' && !['.png', '.jpg', '.jpeg', '.webp', '.pdf'].includes(ext) && !MODEL_EXTENSIONS.has(ext)) throw new Error(`${path.basename(absolute)} is not a supported input: use a PNG/JPEG/WebP photo, a 3D file, or a PDF.`);
+        if (kind === 'any' && !['.png', '.jpg', '.jpeg', '.webp', '.pdf'].includes(ext) && !MODEL_EXTENSIONS.has(ext)) throw new Error(`${name} is not a supported input: use a PNG/JPEG/WebP photo, a 3D file, or a PDF.`);
         const info = await stat(absolute);
-        const maxMiB = kind === 'video' ? 300 : 256;
-        if (!info.isFile() || info.size === 0 || info.size > maxMiB * 1024 ** 2) throw new Error(`Input must be a nonempty regular file of at most ${maxMiB} MiB.`);
+        const [maxBytes, label] = kind === 'video' ? [agentVideoMaxBytes, '300 MiB'] : kind === 'reference_mesh' ? [referenceMeshMaxBytes, '96 MiB'] : [createFileMaxBytes, '400 MiB'];
+        if (!info.isFile() || info.size === 0 || info.size > maxBytes) throw new Error(`Input must be a nonempty regular file of at most ${label}.`);
         const type = ext === '.png' ? 'image/png' : ['.jpg', '.jpeg'].includes(ext) ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : ext === '.pdf' ? 'application/pdf' : ext === '.mp4' ? 'video/mp4' : ext === '.mov' ? 'video/quicktime' : 'application/octet-stream';
-        body.append(field, new Blob([await readFile(absolute)], { type }), path.basename(absolute));
+        inputs.push({ field, absolute, name, type, size: info.size });
       };
       if (source === 'image') {
         if (image_path) await addFile('file', image_path, 'image');
@@ -711,10 +726,39 @@ export class PalatialClient {
         const declared = files.filter(file => file.purpose).map(file => ({ name: path.basename(file.path), purpose: file.purpose }));
         if (declared.length) body.append('inputs', JSON.stringify(declared));
       }
+      // One request body stays under the edge's limit: the largest files go to object storage first and are
+      // named by upload_id in the same field; the rest stay inline, as before.
+      // A field is sent one way: inline, or every file of it by upload. Largest fields go first.
+      let inlineBytes = inputs.reduce((sum, input) => sum + input.size, 0);
+      if (inlineBytes > createRequestMaxBytes) throw new Error('One create request takes at most 400 MiB of files in total.');
+      const fieldBytes = new Map();
+      for (const input of inputs) fieldBytes.set(input.field, (fieldBytes.get(input.field) ?? 0) + input.size);
+      for (const [field, bytes] of [...fieldBytes].sort((a, b) => b[1] - a[1])) {
+        if (inlineBytes <= inlineBodyMaxBytes) break;
+        for (const input of inputs) if (input.field === field) input.upload = true;
+        inlineBytes -= bytes;
+      }
+      // The server cannot name one upload twice in a field; inline, a repeated file would only be sent twice.
+      for (const input of inputs) {
+        if (input.upload && inputs.some(other => other !== input && other.field === input.field && other.absolute === input.absolute)) {
+          throw new Error(`The same file is named twice for ${input.field}; name each file once.`);
+        }
+      }
+      const createRoute = source === 'files' ? 'assets/create' : `assets/create/${{ text: 'texttosim', image: 'imagetosim', cad: 'cadtosim' }[source]}`;
+      const uploadIds = {};
+      for (const input of inputs) {
+        if (input.upload) {
+          const uploadId = await uploadFile(this, { path: input.absolute, filename: input.name, mediaType: input.type, purpose: 'asset-input', target: `${createRoute}#${input.field}` });
+          (uploadIds[input.field] ??= []).push(uploadId);
+        } else {
+          body.append(input.field, new Blob([await readFile(input.absolute)], { type: input.type }), input.name);
+        }
+      }
+      // The route reads each named upload as if its bytes had been sent inline in that field.
+      if (Object.keys(uploadIds).length) body.append('upload_ids', JSON.stringify(Object.fromEntries(Object.entries(uploadIds).map(([field, ids]) => [field, ids.length === 1 && !repeatedFields.has(field) ? ids[0] : ids]))));
     }
     // Persist intent before the network write. This is recovery evidence, not
     // backend idempotency: an ambiguous submission must never be auto-retried.
-    const requestId = randomUUID();
     const requestReceipt = path.join(this.receiptDir, `${requestId}.json`);
     await mkdir(this.receiptDir, { recursive: true, mode: 0o700 });
     const intent = { request_id: requestId, name: p.name, source, engine: p.engine, api_origin: this.base.origin, submitted_at: new Date().toISOString(), status: 'submission_outcome_unknown' };
@@ -722,6 +766,8 @@ export class PalatialClient {
     let result;
     try {
       result = await this.request(source === 'files' ? 'assets/create' : `assets/create/${{ text: 'texttosim', image: 'imagetosim', cad: 'cadtosim' }[source]}`, { method: 'POST', body, respondAsync: true,
+        // A body of up to 90 MB, or referenced uploads the server reads first, can take longer than a JSON call.
+        ...(body instanceof FormData ? { timeoutMs: createUploadTimeoutMs } : {}),
         // Accepted: the receipt names the operation so an interrupted wait can be followed up.
         onAccepted: ids => writeFile(requestReceipt, JSON.stringify({ ...intent, status: 'accepted_running', ...ids }, null, 2) + '\n', { mode: 0o600 }).catch(() => {}) });
     } catch (error) {
