@@ -142,3 +142,67 @@ test('a checksum failure stops before the create', async t => {
   await assert.rejects(client.create({ source: 'cad', name: 'Large mesh', description: 'A part', mesh_path: mesh, units: 'm', up_direction: 'z' }), /UPLOAD_CHECKSUM_MISMATCH/);
   assert.deepEqual(routes, ['uploads', `uploads/${uploadId}/complete`]);
 });
+
+/** A mock API + storage that accepts any number of uploads and records what the create received. */
+function uploadServer({ completeFailures = 0 } = {}) {
+  const state = { uploads: [], createBody: undefined, createPath: undefined, completeCalls: 0, createTimeout: undefined };
+  let completeLeft = completeFailures;
+  state.fetch = async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.origin === r2) { await drain(init.body); return new Response(null, { status: 200 }); }
+    const route = parsed.pathname.replace('/api/v1/external/', '');
+    if (route === 'uploads') {
+      const body = JSON.parse(init.body);
+      const id = `upl_${String(state.uploads.length).padStart(26, '0')}`;
+      state.uploads.push({ id, ...body });
+      const count = Math.max(1, Math.ceil(body.size_bytes / (32 * MiB)));
+      return json({ upload_id: id, state: 'uploading', part_size_bytes: 32 * MiB, part_count: count, parts: Array.from({ length: count }, (_, i) => ({ part_number: i + 1, url: `${r2}/${id}?part=${i + 1}`, size_bytes: Math.min(32 * MiB, body.size_bytes - i * 32 * MiB) })) }, 201);
+    }
+    if (route.endsWith('/complete')) {
+      state.completeCalls++;
+      if (completeLeft-- > 0) return json({ statusCode: 503, code: 'UPLOAD_UNAVAILABLE', message: 'busy', retryable: true }, 503, { 'Retry-After': '5' });
+      return json({ state: 'ready' });
+    }
+    if (route.startsWith('assets/create')) { state.createBody = init.body; state.createPath = route; return json({ id: 'asset-up', status: 'SUBMITTED' }, 201); }
+    throw new Error(`unexpected ${route}`);
+  };
+  return state;
+}
+
+test('repeated fields are named as lists, reference meshes use their purpose, and a busy complete is asked again', async t => {
+  const server = uploadServer({ completeFailures: 2 });
+  const { dir, client, sleeps } = await fixture(t, server.fetch);
+  const a = await sparse(dir, 'a.glb', 50 * 1000 * 1000);
+  const b = await sparse(dir, 'b.stl', 45 * 1000 * 1000);
+  const photo = path.join(dir, 'p.png'); await writeFile(photo, 'png');
+  await client.create({ source: 'files', name: 'Two meshes', description: 'Parts', files: [{ path: a, purpose: 'exact_geometry' }, { path: b, purpose: 'unused' }, { path: photo }] });
+  assert.equal(server.createPath, 'assets/create');
+  assert.deepEqual(JSON.parse(server.createBody.get('upload_ids')), { files: server.uploads.map(upload => upload.id) });
+  assert.equal(server.uploads.length, 3, 'every file of an uploaded field goes by upload');
+  assert.ok(server.uploads.every(upload => upload.purpose === 'asset-input'));
+  assert.equal(server.createBody.has('files'), false);
+  assert.ok(server.completeCalls >= 5 && sleeps.includes(5000), 'UPLOAD_UNAVAILABLE honoured Retry-After and was retried');
+  // A Mad Max reference mesh is uploaded with its own purpose and the routes' 96 MiB cap.
+  const refServer = uploadServer();
+  const { dir: refDir, client: refClient } = await fixture(t, refServer.fetch);
+  const ref = await sparse(refDir, 'scan.glb', 95 * MiB);
+  const video = await sparse(refDir, 'clip.mp4', 10 * MiB);
+  const shot = path.join(refDir, 's.png'); await writeFile(shot, 'png');
+  await refClient.create({ source: 'image', mode: 'parametric', effort: 'mad_max', name: 'Scanned item', description: 'A thing', image_path: shot, video_path: video, reference_mesh_path: ref });
+  assert.deepEqual(refServer.uploads.map(upload => upload.purpose), ['reference-mesh']);
+  assert.deepEqual(JSON.parse(refServer.createBody.get('upload_ids')), { reference_mesh: refServer.uploads[0].id });
+  assert.equal(refServer.createBody.get('video').size, 10 * MiB);
+  const tooLarge = await sparse(refDir, 'big-scan.glb', 96 * MiB + 1);
+  await assert.rejects(refClient.create({ source: 'image', mode: 'parametric', effort: 'mad_max', name: 'Scanned item', description: 'A thing', image_path: shot, reference_mesh_path: tooLarge }), /at most 96 MiB/);
+});
+
+test('a symbolic link to a large input is read the same way inline or uploaded', async t => {
+  const { symlink } = await import('node:fs/promises');
+  const server = uploadServer();
+  const { dir, client } = await fixture(t, server.fetch);
+  const target = await sparse(dir, 'real.glb', 95 * 1000 * 1000);
+  const link = path.join(dir, 'link.glb'); await symlink(target, link);
+  await client.create({ source: 'cad', name: 'Linked mesh', description: 'A part', mesh_path: link, units: 'm', up_direction: 'z' });
+  assert.equal(server.uploads[0].filename, 'link.glb', 'the name the caller gave is kept');
+  assert.deepEqual(JSON.parse(server.createBody.get('upload_ids')), { mesh: server.uploads[0].id });
+});

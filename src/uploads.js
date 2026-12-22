@@ -20,9 +20,33 @@ function signedPart(part) {
   return { number: part.part_number, url, size: part.size_bytes };
 }
 
+/** Reads exactly `size` bytes at `offset`, looping over short reads. */
+async function readAt(handle, size, offset) {
+  const buffer = Buffer.alloc(size);
+  for (let at = 0; at < size;) {
+    const { bytesRead } = await handle.read(buffer, at, size - at, offset + at);
+    if (bytesRead === 0) throw new Error('File changed during upload. No file was submitted.');
+    at += bytesRead;
+  }
+  return buffer;
+}
+
 function retryDelayMs(retryAfter, fallbackMs) {
   const seconds = Number(retryAfter);
   return Math.min(Math.max(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : fallbackMs, 250), 30000);
+}
+
+/** The upload routes after creation (sign, complete, status) are idempotent: a lost or busy answer is asked again. */
+async function retrying(client, call) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await call(); }
+    catch (error) {
+      const status = error?.http_status ?? error?.status;
+      const transient = error?.transport || status === 429 || (status >= 500 && status < 600) || error instanceof SyntaxError;
+      if (!transient || attempt >= 5) throw error;
+      await client.sleep(retryDelayMs(error.retryAfter, 1000 * attempt));
+    }
+  }
 }
 
 /**
@@ -52,16 +76,14 @@ export async function uploadFile(client, { path: filename, filename: name, media
     const signed = new Map();
     for (const part of Array.isArray(started.parts) ? started.parts : []) { const p = signedPart(part); signed.set(p.number, p); }
     const sign = async numbers => {
-      const answer = await client.request(`${route}/parts`, { method: 'POST', structuredErrors: true, body: { part_numbers: numbers } });
+      const answer = await retrying(client, () => client.request(`${route}/parts`, { method: 'POST', structuredErrors: true, body: { part_numbers: numbers } }));
       for (const part of Array.isArray(answer?.parts) ? answer.parts : []) { const p = signedPart(part); signed.set(p.number, p); }
       for (const number of numbers) if (!signed.has(number)) throw new Error('Upload part was not signed. No file was submitted.');
     };
     const expectedSize = number => Math.min(partSize, size - (number - 1) * partSize);
     const putPart = async number => {
       const offset = (number - 1) * partSize;
-      const buffer = Buffer.alloc(expectedSize(number));
-      const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, offset);
-      if (bytesRead !== buffer.length) throw new Error('File changed during upload. No file was submitted.');
+      const buffer = await readAt(opened.handle, expectedSize(number), offset);
       for (let attempt = 1; ; attempt++) {
         if (!signed.has(number)) await sign([number]);
         const part = signed.get(number);
@@ -79,7 +101,7 @@ export async function uploadFile(client, { path: filename, filename: name, media
         const retryable = failure !== undefined || response.status === 403 || response.status === 408 || response.status === 429 || response.status >= 500;
         if (!retryable || attempt >= maxPartAttempts) throw new Error(`File transfer failed${response ? ` (HTTP ${response.status})` : ''}. No file was submitted.`);
         // An expired or refused signature is signed again; any other failure waits a little first.
-        signed.delete(number);
+        if (response?.status === 403) signed.delete(number);
         await client.sleep(retryDelayMs(response?.headers.get('retry-after'), 500 * attempt));
       }
     };
@@ -95,8 +117,11 @@ export async function uploadFile(client, { path: filename, filename: name, media
     const failed = settled.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
     if ((await opened.handle.stat()).size !== size || await digestHandle(opened.handle, size) !== sha256) throw new Error('File changed during upload. No file was submitted.');
-    let state = await client.request(`${route}/complete`, { method: 'POST', structuredErrors: true, raw: true });
-    let answer = await state.json();
+    const read = async (target, options) => retrying(client, async () => {
+      const response = await client.request(target, { ...options, structuredErrors: true, raw: true });
+      return { response, answer: await response.json() };
+    });
+    let { response: state, answer } = await read(`${route}/complete`, { method: 'POST' });
     const deadline = Date.now() + verifyTimeoutMs;
     for (;;) {
       const current = answer?.state ?? answer?.status;
@@ -108,8 +133,7 @@ export async function uploadFile(client, { path: filename, filename: name, media
       const wait = retryDelayMs(state.headers.get('retry-after'), 2000);
       if (Date.now() + wait > deadline) throw Object.assign(new Error('Upload verification did not finish in time. No file was submitted.'), { upload_id: uploadId });
       await client.sleep(wait);
-      state = await client.request(route, { raw: true, structuredErrors: true });
-      answer = await state.json();
+      ({ response: state, answer } = await read(route, {}));
     }
   } finally { await opened.handle.close(); }
 }
