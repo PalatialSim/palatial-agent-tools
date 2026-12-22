@@ -413,6 +413,24 @@ test('export strips API credentials on storage redirect, streams ZIP, and caches
   assert.ok(!stored.includes(secret));
 });
 
+test('export follows a JSON presigned url without the API key and keeps the transfer alive while it progresses', async t => {
+  const calls = [];
+  const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
+  const { dir, client } = await fixture(t, async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).endsWith('/status')) return json({ status: { status: 'READY' } });
+    if (String(url).endsWith('/export')) return json({ url: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/e.zip?X-Amz-Signature=s', expiresAt: '2026-12-21T00:05:00Z' });
+    assert.ok(init.signal instanceof AbortSignal && !init.signal.aborted);
+    return new Response(zip, { headers: { 'Content-Type': 'application/zip' } });
+  });
+  const receipt = await client.download('asset-json', dir);
+  assert.equal(receipt.bytes, zip.length);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1].init.headers['x-api-key'], secret);
+  assert.deepEqual(calls[2].init.headers, {});
+  assert.ok(!(await readFile(receipt.receipt_file, 'utf8')).includes('X-Amz-Signature'));
+});
+
 test('failed export requires explicit confirmation before requesting a partial package', async t => {
   const calls = [];
   const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');

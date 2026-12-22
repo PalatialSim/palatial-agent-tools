@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { openDownload } from './downloads.js';
 import { assertLocalPath, assertPublicHttpsUrl, assertResolvedDirectory, digestHandle, digestRegularFile, openRegularFile, readCappedRegularFile, readExact, redactUrlSecrets, resolveOutputDirectory } from './input-guards.js';
 
 export const sceneIdSchema = z.string().regex(/^[a-fA-F0-9]{24}$/, 'Scene ID must be a 24-character hex ID.');
@@ -443,6 +444,20 @@ function hasValidImageSignature(signature, mediaType) {
   }
   return false;
 }
+/** Streamed by the API: its ETag must name the version. Redirected: the API's ETag, when it sent one, must; the SHA-256 check covers the rest. */
+function etagMatches(opened, response, version) {
+  const expected = `"${version}"`;
+  if (!opened.redirected) return response.headers.get('etag') === expected;
+  return opened.declared.etag === undefined || opened.declared.etag === expected;
+}
+/** The byte count to verify: the response's Content-Length, which must equal any size the API itself declared. */
+function declaredLength(opened, response) {
+  const lengthHeader = response.headers.get('content-length');
+  const bytes = Number(lengthHeader);
+  if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(bytes)) return undefined;
+  if (opened.declared.bytes !== undefined && opened.declared.bytes !== bytes) return undefined;
+  return bytes;
+}
 function parseQuotedDigestEtag(etag) {
   if (typeof etag !== 'string') return null;
   const match = etag.match(/^"(sha256:[a-f0-9]{64})"$/);
@@ -566,15 +581,15 @@ export async function downloadDraftViews(client, input) {
       try {
         armIdle();
         // Always use the fixed same-origin route; never follow view.image.url directly.
-        response = await client.request(
+        const opened = await openDownload(client,
           `${route(scene_id)}/draft-views/file?publication=${encodeURIComponent(publication)}&digest=${encodeURIComponent(plan.version)}`,
-          { raw: true, timeoutMs: null, signal: controller.signal }
+          { signal: controller.signal }
         );
-        if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('Draft view download did not return an image.');
-        if (response.headers.get('etag') !== `"${plan.version}"`) throw new Error('Draft view ETag does not match the requested image version.');
-        const lengthHeader = response.headers.get('content-length');
-        const expectedBytes = Number(lengthHeader);
-        if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error('Draft view Content-Length is missing or invalid.');
+        response = opened.response;
+        if (!response?.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('Draft view download did not return an image.');
+        if (!etagMatches(opened, response, plan.version)) throw new Error('Draft view ETag does not match the requested image version.');
+        const expectedBytes = declaredLength(opened, response);
+        if (!expectedBytes) throw new Error('Draft view Content-Length is missing or invalid.');
         const hash = createHash('sha256');
         let bytes = 0;
         let signature = Buffer.alloc(0);
@@ -678,13 +693,13 @@ export async function downloadScene(client, input) {
     try {
       // A progressing archive or viewer model may take longer than the JSON request deadline.
       armIdle();
-      response = await client.request(`${route(scene_id)}/${spec.endpoint}?version=${encodeURIComponent(version)}`, { raw: true, timeoutMs: null, signal: controller.signal });
-      // The API streams the accepted payload; it never requires credentialed redirects.
-      if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error(spec.notBinaryMessage);
-      if (response.headers.get('etag') !== `"${version}"`) throw new Error(spec.etagMessage);
-      const lengthHeader = response.headers.get('content-length');
-      const expectedBytes = Number(lengthHeader);
-      if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error(spec.lengthMessage);
+      // The API streams the payload or points at a presigned storage URL; the key never leaves the API.
+      const opened = await openDownload(client, `${route(scene_id)}/${spec.endpoint}?version=${encodeURIComponent(version)}`, { signal: controller.signal });
+      response = opened.response;
+      if (!response?.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error(spec.notBinaryMessage);
+      if (!etagMatches(opened, response, version)) throw new Error(spec.etagMessage);
+      const expectedBytes = declaredLength(opened, response);
+      if (!expectedBytes) throw new Error(spec.lengthMessage);
       const hash = createHash('sha256');
       let bytes = 0;
       let signature = Buffer.alloc(0);
@@ -731,13 +746,14 @@ export async function downloadScene(client, input) {
   };
   try {
     armIdle();
-    response = await client.request(`${route(scene_id)}/${spec.endpoint}`, { raw: true, timeoutMs: null, signal: controller.signal });
-    if (!response.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error(spec.notBinaryMessage);
-    const resolvedVersion = parseQuotedDigestEtag(response.headers.get('etag'));
+    const opened = await openDownload(client, `${route(scene_id)}/${spec.endpoint}`, { signal: controller.signal });
+    response = opened.response;
+    if (!response?.ok || !response.body || /json|text\/html/i.test(response.headers.get('content-type') || '')) throw new Error(spec.notBinaryMessage);
+    // Without a requested version, only the API's own ETag names it; a storage ETag never does.
+    const resolvedVersion = parseQuotedDigestEtag(opened.redirected ? opened.declared.etag : response.headers.get('etag'));
     if (!resolvedVersion) throw new Error(spec.etagMessage);
-    const lengthHeader = response.headers.get('content-length');
-    const expectedBytes = Number(lengthHeader);
-    if (!lengthHeader || !/^[1-9][0-9]*$/.test(lengthHeader) || !Number.isSafeInteger(expectedBytes)) throw new Error(spec.lengthMessage);
+    const expectedBytes = declaredLength(opened, response);
+    if (!expectedBytes) throw new Error(spec.lengthMessage);
     const stem = `${scene_id}-${spec.stemKind}-${resolvedVersion.slice(7, 19)}`;
     destination = path.join(directory, `${stem}${spec.ext}`);
     const receiptPath = path.join(directory, `${stem}-receipt.json`);

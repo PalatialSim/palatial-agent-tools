@@ -8,6 +8,7 @@ import { createRoute, modeFields, validateMode } from './create-modes.js';
 import { createScene, getScene, messageScene, listScenes, answerScene, cancelScene, recoverScene, retrySceneStart, downloadScene, downloadDraftViews } from './scenes.js';
 import { createAuto, automaticCreateInput } from './auto-create.js';
 import { progressUpload } from './upload-progress.js';
+import { openDownload } from './downloads.js';
 import { uploadAgentSource, submitAgentWithFiles } from './agent-sources.js';
 import { submitAgentTurn, hostTimeoutMs as configuredHostTimeoutMs } from './agent-turn.js';
 import { agentFileMaxBytes, agentVideoMaxBytes, agentVideoMaxSeconds, agentVideoLimitMessage, isAgentVideo } from './agent-file-limits.js';
@@ -841,17 +842,18 @@ export class PalatialClient {
     // Reserve the destination before requesting an export.
     const file = await open(destination, 'wx', 0o600);
     let complete = false;
+    // A large export may take minutes; only a stalled transfer is abandoned.
+    const controller = new AbortController();
+    let idleTimer;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(new Error('Export download timed out without progress.')), 120000);
+      idleTimer.unref?.();
+    };
     try {
-      let response = await this.request(`assets/${assetId}/media/export`, { raw: true });
-      for (let hop = 0; response.status >= 300 && response.status < 400; hop++) {
-        if (hop >= 5) throw new Error('Too many export redirects.');
-        const location = response.headers.get('location');
-        if (!location) throw new Error('Export redirect is missing a URL.');
-        const url = new URL(location, response.url || new URL(`assets/${assetId}/media/export`, this.base));
-        if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Export download requires a credential-free HTTPS URL.');
-        const sameApi = url.origin === this.base.origin && url.pathname.startsWith(this.base.pathname);
-        response = await this.fetch(url, { redirect: 'manual', headers: sameApi ? { 'x-api-key': this.apiKey } : {}, signal: AbortSignal.timeout(120000) });
-      }
+      armIdle();
+      const { response } = await openDownload(this, `assets/${assetId}/media/export`, { signal: controller.signal });
+      if (!response) throw new Error('Export endpoint returned a document instead of an archive.');
       if (!response.ok || !response.body) throw new Error(`Export download failed (HTTP ${response.status}).`);
       const mime = response.headers.get('content-type') || '';
       if (/json|text\/html/i.test(mime)) throw new Error('Export endpoint returned a document instead of an archive.');
@@ -859,6 +861,7 @@ export class PalatialClient {
       let bytes = 0;
       let signature = Buffer.alloc(0);
       for await (const chunk of response.body) {
+        armIdle();
         bytes += chunk.byteLength;
         if (bytes > this.maxDownloadBytes) throw new Error('Export exceeds the 2 GiB client download limit.');
         if (signature.length < 4) signature = Buffer.concat([signature, Buffer.from(chunk)]).subarray(0, 4);
@@ -874,6 +877,8 @@ export class PalatialClient {
     } catch (error) {
       throw errorWithContext(error, ' No automatic export retry was made. Export itself does not consume tokens.' + (current.status === 'PROCESSING_FAILED' ? ' Any available export may be partial or unvalidated. Reprocessing uses per-stage completion billing and requires confirmation.' : ''), this.apiKey);
     } finally {
+      clearTimeout(idleTimer);
+      if (!complete) controller.abort();
       await file.close();
       if (!complete) await unlink(destination).catch(() => {});
     }
