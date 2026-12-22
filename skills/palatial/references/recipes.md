@@ -250,22 +250,42 @@ texture inside the uploaded bytes. Other direct mesh formats cannot prove
 external texture sidecars from one uploaded file. With no reference image,
 they can instead stay untextured.
 
+## A rigid object for Newton
+
+```json
+{
+  "source": "text",
+  "name": "Rigid storage bin",
+  "description": "A rigid open polypropylene bin, 20 cm wide, 15 cm deep and 12 cm tall, no moving parts.",
+  "engine": ["newton"],
+  "mode": "parametric",
+  "effort": "low",
+  "parameters": {
+    "articulation": false,
+    "collision_quality": "auto",
+    "newton_solver": "mujoco"
+  }
+}
+```
+
+The MCP omits the collision override for auto, using the API's current medium
+choice on Low. A rigid object needs no body_type. Mad Max chooses proxies itself.
+
 ## A soft body
 
 ```json
 {
   "source": "text",
   "name": "Orange square towel",
-  "description": "An orange cotton terry towel, 30 by 30 cm. The whole towel is soft cloth that drapes and folds.",
+  "description": "An orange cotton terry towel, 30 by 30 cm. The whole object is deformable cloth: build it as a soft body, not a rigid one.",
   "engine": ["isaac_sim"],
   "mode": "mad_max"
 }
 ```
 
-There is no body type to set: the description carries the physics, and the
-simulation step decides which parts deform. For an object with soft and rigid
-parts, say which is which. Use `isaac_sim` for an object that is soft all over;
-MuJoCo takes soft parts only when they are bonded to rigid parts.
+Only Mad Max builds soft and mixed bodies, and it takes no `parameters`: the
+description carries the physics. For a mixed body, say which parts are rigid
+and which deform.
 
 ## A hard polygon budget
 

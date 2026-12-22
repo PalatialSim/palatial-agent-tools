@@ -177,8 +177,8 @@ MCP has no separate answer, recover or retry tools. The JavaScript methods
 
 Omit `options` to retain the shared Dashboard defaults. `child_intent` is the
 same closed contract the Dashboard uses: rigid bodies, `single_object`,
-`static_parts` or `articulated_parts`, simulator target `IsaacSim` or
-`MuJoCo` (`Newton` is accepted and packaged for Isaac Sim), physics validation, and provenance for every choice. Do not claim
+`static_parts` or `articulated_parts`, simulator target `IsaacSim`, `Newton`
+or `MuJoCo`, physics validation, and provenance for every choice. Do not claim
 that defaults were selected by the user. `approved_default` means the user
 approved the default; use `user_stated` for a preference they expressed and
 `user_selected` for an explicit choice. Do not invent unsupported settings.

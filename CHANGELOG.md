@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.22
 
-- Offer Isaac Sim and MuJoCo as the simulators. Newton runs inside Isaac Sim 6.2, so `newton` is still accepted and the server builds it for Isaac Sim; a scene object target of `Newton` is packaged for Isaac Sim too.
-- Retire `body_type` and `newton_solver`. The CLI still accepts them from existing request files and the server ignores them; the MCP no longer offers them. Every build is simulated after it is made, and that step decides which parts are rigid, deform or are jointed, so describe what should bend in `description`.
-- Stop refusing a body type and Newton solver pair, and a `vbd` solver on Parametric Low, since neither setting is used.
+- Show which actions an asset supports when the API supplies `statusView.actions`.
+  The MCP instructions distinguish single steps, source checks and whole-model edits.
+  They also explain when to wait, resume, retry source preparation or download an export.
+- Expose the server's compact `statusView` as `status_view` on client status reads while preserving the original response in `details`.
+  Older responses without action hints remain supported.
 
 ## 0.1.21
 

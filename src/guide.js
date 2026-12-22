@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -125,11 +124,8 @@ async function inspectOwnedSkill(directory) {
  */
 export async function installClaudeSkill({ env = process.env, dryRun = false } = {}) {
   const directory = claudeSkillDirectory(env);
-  return installInspectedSkill(directory, await inspectOwnedSkill(directory), dryRun);
-}
-
-async function installInspectedSkill(directory, inspection, dryRun = false) {
   const files = GUIDE_TOPICS.map(entry => entry.file);
+  const inspection = await inspectOwnedSkill(directory);
   if (inspection.exists && !inspection.owned) return { installed: false, action: 'skipped', path: directory, reason: `${inspection.reason} Remove or rename it, then rerun setup.` };
   const action = inspection.exists ? 'refreshed' : 'created';
   if (dryRun) return { installed: false, action: `would be ${action}`, path: directory, files };
@@ -151,17 +147,7 @@ async function installInspectedSkill(directory, inspection, dryRun = false) {
       await writeFile(destination, content, { flag: 'wx', mode: 0o600 });
     }
     await writeFile(path.join(staging, OWNER_FILE), JSON.stringify({ owner: OWNER, schema_version: 1, version: VERSION, files: hashes }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    if (inspection.exists) {
-      await rename(directory, backup);
-      backedUp = true;
-      // Inspect the exact directory we would delete. An editor or another installation
-      // may have changed it while the replacement files were being written.
-      if (!isDeepStrictEqual(await inspectOwnedSkill(backup), inspection)) {
-        await rename(backup, directory);
-        backedUp = false;
-        return { installed: false, action: 'skipped', path: directory, reason: 'The skill changed during installation.' };
-      }
-    }
+    if (inspection.exists) { await rename(directory, backup); backedUp = true; }
     try { await rename(staging, directory); }
     catch (error) {
       if (backedUp) { await rename(backup, directory); backedUp = false; }
@@ -193,5 +179,5 @@ export async function refreshClaudeSkill({ env = process.env, version = VERSION 
     const packaged = await Promise.all(GUIDE_TOPICS.map(async ({ file }) => [file, sha256(await readFile(new URL(file, SKILL_ROOT)))]));
     if (packaged.length === Object.keys(inspection.files).length && packaged.every(([file, hash]) => inspection.files[file] === hash)) return { action: 'current' };
   }
-  return { action: (await installInspectedSkill(directory, inspection)).action };
+  return { action: (await installClaudeSkill({ env })).action };
 }
