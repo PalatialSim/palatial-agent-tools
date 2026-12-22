@@ -271,9 +271,15 @@ test('source-specific fields and CAD source frames are validated before upload',
   assert.doesNotThrow(() => validateCreate({ ...cad, mesh_path: '/part.usd' }));
 });
 
-test('the deprecated body type and Newton solver are still accepted, and never checked against each other', () => {
-  for (const settings of [{ body_type: 'soft_bodies', newton_solver: 'mujoco' }, { body_type: 'rigid_bodies', newton_solver: 'vbd' }, { body_type: 'mixed_bodies' }])
-    assert.doesNotThrow(() => validateCreate({ ...basic, ...settings }));
+test('body type and its solver are accepted together and refused when they contradict', () => {
+  const soft = { ...basic, engine: ['newton'], body_type: 'soft_bodies', newton_solver: 'vbd' };
+  assert.doesNotThrow(() => validateCreate(soft));
+  assert.doesNotThrow(() => validateCreate({ ...basic, body_type: 'mixed_bodies' }));
+  assert.doesNotThrow(() => validateCreate({ ...basic, newton_solver: 'mujoco' }));
+  // The API swaps a solver the body type cannot use instead of reporting it, so
+  // an agent that asked for one and got another would never find out.
+  assert.throws(() => validateCreate({ ...soft, newton_solver: 'mujoco' }), /only newton_solver=vbd/);
+  assert.throws(() => validateCreate({ ...basic, body_type: 'rigid_bodies', newton_solver: 'vbd' }), /soft-body solver/);
   assert.throws(() => validateCreate({ ...basic, body_type: 'squishy' }));
 });
 

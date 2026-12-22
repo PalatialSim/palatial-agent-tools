@@ -26,7 +26,16 @@ test('non-Windows setup resolves codex and claude to absolute executables', { sk
   assert.equal(process.platform === 'win32', false);
   assert.equal(seen.length, 2);
   for (const item of seen) assert.equal(path.isAbsolute(item.command), true);
+  const failed = await runSetup({
+    client: 'codex', env: { PATH: bin }, cwd, executable: '/package/bin/palatial-agent.js',
+    runner: () => ({ status: 1, stderr: 'Registration failed' })
+  });
+  assert.equal(failed.failed, true);
+  assert.doesNotMatch(failed.output.next, /doctor|palatial_agent/);
   assert.equal(setup.failed, false);
+  assert.match(setup.output.next, /palatial-agent doctor/);
+  assert.match(setup.output.next, /palatial_agent/);
+  assert.doesNotMatch(setup.output.next, /palatial_doctor|palatial_guide/);
 });
 
 test('Windows setup uses an absolute PATH executable and ignores the working directory', () => {

@@ -35,7 +35,7 @@ try {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [cli, 'mcp'],
-    env: { PATH: process.env.PATH, PALATIAL_API_KEY: '', PALATIAL_DOCS_CHECK: '0', XDG_CONFIG_HOME: root },
+    env: { PATH: process.env.PATH, PALATIAL_API_KEY: '', PALATIAL_DOCS_CHECK: '0', CLAUDE_CONFIG_DIR: root, XDG_CONFIG_HOME: root },
     stderr: 'pipe'
   });
   const client = new Client({ name: 'current-package-smoke', version: '1.0' });

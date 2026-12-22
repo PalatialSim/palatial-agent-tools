@@ -1,6 +1,6 @@
 ---
 name: palatial
-description: Execute Palatial asset intent through its native unattended MCP tool, using text, image, CAD or video sources and existing project data to create, modify, recover, inspect or download simulation assets for Isaac Sim or MuJoCo.
+description: Execute Palatial asset intent through its native unattended MCP tool, using text, image, CAD or video sources and existing project data to create, modify, recover, inspect or download simulation assets for Isaac Sim, MuJoCo or Newton.
 ---
 
 # Palatial asset generation

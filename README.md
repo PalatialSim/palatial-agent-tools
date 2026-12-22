@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.22** exposes the MCP tool `palatial_agent` for asset intent, plus three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
+Package **0.1.23** exposes the MCP tool `palatial_agent` for asset intent, plus three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -107,12 +107,17 @@ See `skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes
 Requires Node.js 22 or newer and a Palatial workspace API key. Generation charges the shared workspace balance according to native postpaid stage billing. Your coding agent's model charges are separate.
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.22/palatial-agent-tools-0.1.22.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.23/palatial-agent-tools-0.1.23.tgz
 palatial-agent login
 palatial-agent setup --client codex
+palatial-agent doctor
 ```
 
-`palatial-agent setup --client claude` configures Claude Code. Run `palatial-agent setup --help` for supported setup choices. Credentials stay in local configuration or environment; never put API keys into tool arguments or chat.
+For Claude Code, use `palatial-agent setup --client claude-code`.
+Run `palatial-agent doctor` in the terminal to check workspace access without creating an asset.
+If the key is missing or invalid, check `PALATIAL_API_KEY` first because it overrides the key saved by `palatial-agent login`.
+Never put API keys into tool arguments or chat.
+Start a fresh session in the configured client and confirm that `palatial_agent` appears in its tool list.
 
 Use `palatial-agent --help` for standalone CLI compatibility operations. Local CLI guidance is available through `palatial-agent guide`; these commands are separate from the MCP tool catalog.
 

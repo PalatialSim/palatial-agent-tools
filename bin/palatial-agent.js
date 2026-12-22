@@ -52,7 +52,7 @@ are read from PALATIAL_API_KEY or the local credentials file; never include keys
 Creation returns an asset ID. Retain that ID and poll status; do not resubmit.
 The package contains API transport only. Generation runs on Palatial servers.
 Setup also installs the Palatial usage skill for Claude Code. Every client can
-read the same guidance through the palatial_guide tool.
+read the same guidance in a terminal with palatial-agent guide.
 `;
 
 function readSecret() {
@@ -140,8 +140,7 @@ async function main() {
   }
   if (command === 'setup') {
     const executable = realpathSync(fileURLToPath(import.meta.url));
-    // Codex reads guidance through the palatial_guide tool; Claude Code also
-    // loads skills from disk, so it gets the packaged copy installed for it.
+    // Claude Code also loads the packaged skill from disk.
     const setup = await runSetup({ client: values.client, executable, dryRun: values['dry-run'] === true });
     if (setup.failed) process.exitCode = 1;
     return setup.output;

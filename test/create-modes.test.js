@@ -48,6 +48,7 @@ test('route-inappropriate or mistyped parameters are refused before a remote wri
     { mode: 'diffusion', parameters: { structure: 'single_object', face_budget: 24000, decimation_mode: 'strict', decimation_target_faces: 24000 } },
     { mode: 'parametric', parameters: { mesh_quality: 'high' } },
     { mode: 'parametric', parameters: { body_type: 'soft_bodies' } },
+    { mode: 'parametric', parameters: { newton_solver: 'vbd' } },
     { mode: 'parametric', parameters: { face_budget: 1999 } },
     { mode: 'parametric', parameters: { face_budget: 200001 } },
     { mode: 'parametric', parameters: { face_budget: '50000' } },
