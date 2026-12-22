@@ -14,7 +14,8 @@ body[data-full="true"] main { height: 100vh; }
 #stage { position: absolute; inset: 0; cursor: grab; }
 #stage:active { cursor: grabbing; }
 body:not([data-state="shown"]) #stage { visibility: hidden; }
-:focus-visible { outline: 2px solid #cbff36; outline-offset: -2px; }
+:focus-visible { outline: none; }
+body[data-keyboard] :focus-visible { outline: 1px solid #cbff36; outline-offset: -1px; }
 /* The viewer draws its axes in the top right corner. */
 #name { position: absolute; inset-inline: 16px 112px; top: 16px; margin: 0; font: inherit; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .actions { position: absolute; inset-inline-end: 16px; bottom: 16px; display: flex; gap: 8px; }

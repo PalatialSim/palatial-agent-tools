@@ -135,6 +135,12 @@ stage.addEventListener('keydown', event => {
   event.preventDefault();
   viewer.turn(...KEYS[event.key]);
 });
+// The viewer takes focus by script when it is clicked, which browsers mark like keyboard focus. Only someone who
+// moves with Tab needs the mark. Coming in from the conversation, the page sees that key only as it is released.
+const tabbed = event => { if (event.key === 'Tab') document.body.dataset.keyboard = ''; };
+addEventListener('keydown', tabbed, true);
+addEventListener('keyup', tabbed, true);
+addEventListener('pointerdown', () => { delete document.body.dataset.keyboard; }, true);
 stage.addEventListener('webglcontextlost', () => {
   if (!viewer) return;
   loading?.abort();
