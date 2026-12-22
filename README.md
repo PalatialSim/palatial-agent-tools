@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.26** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
+Package **0.1.27** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, three direct asset lifecycle tools and five scene generation tools and five robot simulation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -102,6 +102,23 @@ Five MCP tools, JavaScript methods and CLI commands cover scene generation (work
 
 See `plugin/skills/palatial/references/scenes.md` (`palatial-agent guide --topic scenes`) for the full workflow.
 
+## Robot simulations
+
+Replay a robot recording in an existing scene. MCP tools and JavaScript methods, relative to `workspaces/{workspaceId}/`:
+
+| MCP tool | JavaScript | Route |
+|---|---|---|
+| `palatial_create_simulation` | `createSimulation(input)` | `POST` and `PATCH simulation-tasks`, `uploads` |
+| `palatial_get_simulation` | `getSimulation({ task_id? })` | `GET simulation-tasks/{id}`, `GET simulation-scenes` |
+| `palatial_start_simulation` | `startSimulation(input)` | `POST simulation-tasks/{id}/start` |
+| `palatial_stop_simulation` | `stopSimulation({ task_id })` | `POST simulation-tasks/{id}/stop` |
+| `palatial_download_simulation` | `downloadSimulation({ task_id, output_dir })` | `GET simulation-tasks/{id}/results` |
+
+- Preparing is free and starts nothing. Starting needs `confirm_spend: true` with the exact `revision` and `plan_digest` the user approved.
+- The key needs `simulation-task:read` and `simulation-task:write`. Keys created before this feature do not have them; create a new key.
+
+See `plugin/skills/palatial/references/simulations.md` (`palatial-agent guide --topic simulations`).
+
 ## Install and configure
 
 Requires Node.js 22 or newer and a Palatial workspace API key. Generation charges the shared workspace balance according to native postpaid stage billing. Your coding agent's model charges are separate.
@@ -131,7 +148,7 @@ If you registered Palatial with `palatial-agent setup` before, remove that regis
 ### Command line and manual registration
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.26/palatial-agent-tools-0.1.26.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.27/palatial-agent-tools-0.1.27.tgz
 palatial-agent login
 palatial-agent doctor
 palatial-agent setup --client codex

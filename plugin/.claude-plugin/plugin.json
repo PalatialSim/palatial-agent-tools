@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "palatial",
   "displayName": "Palatial",
-  "version": "0.1.26",
-  "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, for Isaac Sim and MuJoCo.",
+  "version": "0.1.27",
+  "description": "Create, check, change and download simulation-ready 3D assets and scenes with Palatial, and replay robot recordings in them, for Isaac Sim and MuJoCo.",
   "author": {
     "name": "Palatial",
     "email": "info@palatial.cloud",

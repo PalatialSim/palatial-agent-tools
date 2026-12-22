@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.27
+
+- Replay a robot recording in an existing scene with five new tools: `palatial_create_simulation`, `palatial_get_simulation`, `palatial_start_simulation`, `palatial_stop_simulation` and `palatial_download_simulation`. Preparing uploads the recording and returns a plan for free. Starting needs your yes to that plan.
+- Results say separately whether each replay finished, followed the recording and reached its goal.
+- Simulations need an API key created after this feature was released. Older keys keep everything they could do before.
+- Refusals keep the server's `field`, `user_action`, `current_revision` and `active_task_id`.
+
 ## 0.1.26
 
 - The plugin now has a folder of its own, `plugin/`, with an icon and a README that says what it runs, sends and stores. Installing it no longer copies the package source or installs its npm dependencies. Update commands are unchanged.

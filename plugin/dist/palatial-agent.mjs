@@ -2985,22 +2985,22 @@ var require_compile = __commonJS({
       }
     }
     exports.compileSchema = compileSchema;
-    function resolveRef2(root, baseId, ref) {
+    function resolveRef2(root2, baseId, ref) {
       var _a3;
       ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, ref);
-      const schOrFunc = root.refs[ref];
+      const schOrFunc = root2.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve.call(this, root, ref);
+      let _sch = resolve.call(this, root2, ref);
       if (_sch === void 0) {
-        const schema = (_a3 = root.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
+        const schema = (_a3 = root2.localRefs) === null || _a3 === void 0 ? void 0 : _a3[ref];
         const { schemaId } = this.opts;
         if (schema)
-          _sch = new SchemaEnv({ schema, schemaId, root, baseId });
+          _sch = new SchemaEnv({ schema, schemaId, root: root2, baseId });
       }
       if (_sch === void 0)
         return;
-      return root.refs[ref] = inlineOrCompile.call(this, _sch);
+      return root2.refs[ref] = inlineOrCompile.call(this, _sch);
     }
     exports.resolveRef = resolveRef2;
     function inlineOrCompile(sch) {
@@ -3018,23 +3018,23 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve(root, ref) {
+    function resolve(root2, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
-      return sch || this.schemas[ref] || resolveSchema.call(this, root, ref);
+      return sch || this.schemas[ref] || resolveSchema.call(this, root2, ref);
     }
-    function resolveSchema(root, ref) {
+    function resolveSchema(root2, ref) {
       const p = this.opts.uriResolver.parse(ref);
       const refPath = (0, resolve_1._getFullPath)(this.opts.uriResolver, p);
-      let baseId = (0, resolve_1.getFullPath)(this.opts.uriResolver, root.baseId, void 0);
-      if (Object.keys(root.schema).length > 0 && refPath === baseId) {
-        return getJsonPointer.call(this, p, root);
+      let baseId = (0, resolve_1.getFullPath)(this.opts.uriResolver, root2.baseId, void 0);
+      if (Object.keys(root2.schema).length > 0 && refPath === baseId) {
+        return getJsonPointer.call(this, p, root2);
       }
       const id = (0, resolve_1.normalizeId)(refPath);
       const schOrRef = this.refs[id] || this.schemas[id];
       if (typeof schOrRef == "string") {
-        const sch = resolveSchema.call(this, root, schOrRef);
+        const sch = resolveSchema.call(this, root2, schOrRef);
         if (typeof (sch === null || sch === void 0 ? void 0 : sch.schema) !== "object")
           return;
         return getJsonPointer.call(this, p, sch);
@@ -3049,7 +3049,7 @@ var require_compile = __commonJS({
         const schId = schema[schemaId];
         if (schId)
           baseId = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schId);
-        return new SchemaEnv({ schema, schemaId, root, baseId });
+        return new SchemaEnv({ schema, schemaId, root: root2, baseId });
       }
       return getJsonPointer.call(this, p, schOrRef);
     }
@@ -3061,7 +3061,7 @@ var require_compile = __commonJS({
       "dependencies",
       "definitions"
     ]);
-    function getJsonPointer(parsedRef, { baseId, schema, root }) {
+    function getJsonPointer(parsedRef, { baseId, schema, root: root2 }) {
       var _a3;
       if (((_a3 = parsedRef.fragment) === null || _a3 === void 0 ? void 0 : _a3[0]) !== "/")
         return;
@@ -3080,10 +3080,10 @@ var require_compile = __commonJS({
       let env;
       if (typeof schema != "boolean" && schema.$ref && !(0, util_1.schemaHasRulesButRef)(schema, this.RULES)) {
         const $ref = (0, resolve_1.resolveUrl)(this.opts.uriResolver, baseId, schema.$ref);
-        env = resolveSchema.call(this, root, $ref);
+        env = resolveSchema.call(this, root2, $ref);
       }
       const { schemaId } = this.opts;
-      env = env || new SchemaEnv({ schema, schemaId, root, baseId });
+      env = env || new SchemaEnv({ schema, schemaId, root: root2, baseId });
       if (env.schema !== env.root.schema)
         return env;
       return void 0;
@@ -3269,8 +3269,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path12) {
-      let input2 = path12;
+    function removeDotSegments(path13) {
+      let input2 = path13;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3679,8 +3679,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
+        const path13 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path13 && path13 !== "/" ? path13 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -4521,8 +4521,8 @@ var require_core = __commonJS({
           keyRef = sch;
         if (sch === void 0) {
           const { schemaId } = this.opts;
-          const root = new compile_1.SchemaEnv({ schema: {}, schemaId });
-          sch = compile_1.resolveSchema.call(this, root, keyRef);
+          const root2 = new compile_1.SchemaEnv({ schema: {}, schemaId });
+          sch = compile_1.resolveSchema.call(this, root2, keyRef);
           if (!sch)
             return;
           this.refs[keyRef] = sch;
@@ -4883,20 +4883,20 @@ var require_ref = __commonJS({
       code(cxt) {
         const { gen, schema: $ref, it } = cxt;
         const { baseId, schemaEnv: env, validateName, opts, self } = it;
-        const { root } = env;
-        if (($ref === "#" || $ref === "#/") && baseId === root.baseId)
+        const { root: root2 } = env;
+        if (($ref === "#" || $ref === "#/") && baseId === root2.baseId)
           return callRootRef();
-        const schOrEnv = compile_1.resolveRef.call(self, root, baseId, $ref);
+        const schOrEnv = compile_1.resolveRef.call(self, root2, baseId, $ref);
         if (schOrEnv === void 0)
           throw new ref_error_1.default(it.opts.uriResolver, baseId, $ref);
         if (schOrEnv instanceof compile_1.SchemaEnv)
           return callValidate(schOrEnv);
         return inlineRefSchema(schOrEnv);
         function callRootRef() {
-          if (env === root)
+          if (env === root2)
             return callRef(cxt, validateName, env, env.$async);
-          const rootName = gen.scopeValue("root", { ref: root });
-          return callRef(cxt, (0, codegen_1._)`${rootName}.validate`, root, root.$async);
+          const rootName = gen.scopeValue("root", { ref: root2 });
+          return callRef(cxt, (0, codegen_1._)`${rootName}.validate`, root2, root2.$async);
         }
         function callValidate(sch) {
           const v = getValidate(cxt, sch);
@@ -7211,7 +7211,7 @@ var require_windows = __commonJS({
     module.exports = isexe;
     isexe.sync = sync;
     var fs2 = __require("fs");
-    function checkPathExt(path12, options) {
+    function checkPathExt(path13, options) {
       var pathext = options.pathExt !== void 0 ? options.pathExt : process.env.PATHEXT;
       if (!pathext) {
         return true;
@@ -7222,25 +7222,25 @@ var require_windows = __commonJS({
       }
       for (var i = 0; i < pathext.length; i++) {
         var p = pathext[i].toLowerCase();
-        if (p && path12.substr(-p.length).toLowerCase() === p) {
+        if (p && path13.substr(-p.length).toLowerCase() === p) {
           return true;
         }
       }
       return false;
     }
-    function checkStat(stat3, path12, options) {
+    function checkStat(stat3, path13, options) {
       if (!stat3.isSymbolicLink() && !stat3.isFile()) {
         return false;
       }
-      return checkPathExt(path12, options);
+      return checkPathExt(path13, options);
     }
-    function isexe(path12, options, cb) {
-      fs2.stat(path12, function(er, stat3) {
-        cb(er, er ? false : checkStat(stat3, path12, options));
+    function isexe(path13, options, cb) {
+      fs2.stat(path13, function(er, stat3) {
+        cb(er, er ? false : checkStat(stat3, path13, options));
       });
     }
-    function sync(path12, options) {
-      return checkStat(fs2.statSync(path12), path12, options);
+    function sync(path13, options) {
+      return checkStat(fs2.statSync(path13), path13, options);
     }
   }
 });
@@ -7251,13 +7251,13 @@ var require_mode = __commonJS({
     module.exports = isexe;
     isexe.sync = sync;
     var fs2 = __require("fs");
-    function isexe(path12, options, cb) {
-      fs2.stat(path12, function(er, stat3) {
+    function isexe(path13, options, cb) {
+      fs2.stat(path13, function(er, stat3) {
         cb(er, er ? false : checkStat(stat3, options));
       });
     }
-    function sync(path12, options) {
-      return checkStat(fs2.statSync(path12), options);
+    function sync(path13, options) {
+      return checkStat(fs2.statSync(path13), options);
     }
     function checkStat(stat3, options) {
       return stat3.isFile() && checkMode(stat3, options);
@@ -7290,7 +7290,7 @@ var require_isexe = __commonJS({
     }
     module.exports = isexe;
     isexe.sync = sync;
-    function isexe(path12, options, cb) {
+    function isexe(path13, options, cb) {
       if (typeof options === "function") {
         cb = options;
         options = {};
@@ -7300,7 +7300,7 @@ var require_isexe = __commonJS({
           throw new TypeError("callback not provided");
         }
         return new Promise(function(resolve, reject) {
-          isexe(path12, options || {}, function(er, is) {
+          isexe(path13, options || {}, function(er, is) {
             if (er) {
               reject(er);
             } else {
@@ -7309,7 +7309,7 @@ var require_isexe = __commonJS({
           });
         });
       }
-      core(path12, options || {}, function(er, is) {
+      core(path13, options || {}, function(er, is) {
         if (er) {
           if (er.code === "EACCES" || options && options.ignoreErrors) {
             er = null;
@@ -7319,9 +7319,9 @@ var require_isexe = __commonJS({
         cb(er, is);
       });
     }
-    function sync(path12, options) {
+    function sync(path13, options) {
       try {
-        return core.sync(path12, options || {});
+        return core.sync(path13, options || {});
       } catch (er) {
         if (options && options.ignoreErrors || er.code === "EACCES") {
           return false;
@@ -7337,7 +7337,7 @@ var require_isexe = __commonJS({
 var require_which = __commonJS({
   "node_modules/which/which.js"(exports, module) {
     var isWindows = process.platform === "win32" || process.env.OSTYPE === "cygwin" || process.env.OSTYPE === "msys";
-    var path12 = __require("path");
+    var path13 = __require("path");
     var COLON = isWindows ? ";" : ":";
     var isexe = require_isexe();
     var getNotFoundError = (cmd) => Object.assign(new Error(`not found: ${cmd}`), { code: "ENOENT" });
@@ -7375,7 +7375,7 @@ var require_which = __commonJS({
           return opt.all && found.length ? resolve(found) : reject(getNotFoundError(cmd));
         const ppRaw = pathEnv[i];
         const pathPart = /^".*"$/.test(ppRaw) ? ppRaw.slice(1, -1) : ppRaw;
-        const pCmd = path12.join(pathPart, cmd);
+        const pCmd = path13.join(pathPart, cmd);
         const p = !pathPart && /^\.[\\\/]/.test(cmd) ? cmd.slice(0, 2) + pCmd : pCmd;
         resolve(subStep(p, i, 0));
       });
@@ -7402,7 +7402,7 @@ var require_which = __commonJS({
       for (let i = 0; i < pathEnv.length; i++) {
         const ppRaw = pathEnv[i];
         const pathPart = /^".*"$/.test(ppRaw) ? ppRaw.slice(1, -1) : ppRaw;
-        const pCmd = path12.join(pathPart, cmd);
+        const pCmd = path13.join(pathPart, cmd);
         const p = !pathPart && /^\.[\\\/]/.test(cmd) ? cmd.slice(0, 2) + pCmd : pCmd;
         for (let j = 0; j < pathExt.length; j++) {
           const cur = p + pathExt[j];
@@ -7450,7 +7450,7 @@ var require_path_key = __commonJS({
 var require_resolveCommand = __commonJS({
   "node_modules/cross-spawn/lib/util/resolveCommand.js"(exports, module) {
     "use strict";
-    var path12 = __require("path");
+    var path13 = __require("path");
     var which = require_which();
     var getPathKey = require_path_key();
     function resolveCommandAttempt(parsed, withoutPathExt) {
@@ -7468,7 +7468,7 @@ var require_resolveCommand = __commonJS({
       try {
         resolved = which.sync(parsed.command, {
           path: env[getPathKey({ env })],
-          pathExt: withoutPathExt ? path12.delimiter : void 0
+          pathExt: withoutPathExt ? path13.delimiter : void 0
         });
       } catch (e) {
       } finally {
@@ -7477,7 +7477,7 @@ var require_resolveCommand = __commonJS({
         }
       }
       if (resolved) {
-        resolved = path12.resolve(hasCustomCwd ? parsed.options.cwd : "", resolved);
+        resolved = path13.resolve(hasCustomCwd ? parsed.options.cwd : "", resolved);
       }
       return resolved;
     }
@@ -7531,8 +7531,8 @@ var require_shebang_command = __commonJS({
       if (!match) {
         return null;
       }
-      const [path12, argument] = match[0].replace(/#! ?/, "").split(" ");
-      const binary = path12.split("/").pop();
+      const [path13, argument] = match[0].replace(/#! ?/, "").split(" ");
+      const binary = path13.split("/").pop();
       if (binary === "env") {
         return argument;
       }
@@ -7567,7 +7567,7 @@ var require_readShebang = __commonJS({
 var require_parse = __commonJS({
   "node_modules/cross-spawn/lib/parse.js"(exports, module) {
     "use strict";
-    var path12 = __require("path");
+    var path13 = __require("path");
     var resolveCommand = require_resolveCommand();
     var escape2 = require_escape();
     var readShebang = require_readShebang();
@@ -7592,7 +7592,7 @@ var require_parse = __commonJS({
       const needsShell = !isExecutableRegExp.test(commandFile);
       if (parsed.options.forceShell || needsShell) {
         const needsDoubleEscapeMetaChars = isCmdShimRegExp.test(commandFile);
-        parsed.command = path12.normalize(parsed.command);
+        parsed.command = path13.normalize(parsed.command);
         parsed.command = escape2.command(parsed.command);
         parsed.args = parsed.args.map((arg) => escape2.argument(arg, needsDoubleEscapeMetaChars));
         const shellCommand = [parsed.command].concat(parsed.args).join(" ");
@@ -7709,11 +7709,11 @@ import { fileURLToPath } from "node:url";
 import { realpathSync as realpathSync2 } from "node:fs";
 
 // src/client.js
-import { createHash as createHash4, randomUUID as randomUUID6 } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID6 } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { mkdir as mkdir5, open as open5, readFile as readFile2, stat as stat2, unlink as unlink4, writeFile as writeFile4 } from "node:fs/promises";
-import path7 from "node:path";
+import { mkdir as mkdir6, open as open6, readFile as readFile2, stat as stat2, unlink as unlink5, writeFile as writeFile4 } from "node:fs/promises";
+import path8 from "node:path";
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -8459,10 +8459,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path12) {
-  if (!path12)
+function getElementAtPath(obj, path13) {
+  if (!path13)
     return obj;
-  return path12.reduce((acc, key) => acc?.[key], obj);
+  return path13.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8874,11 +8874,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path12, issues) {
+function prefixIssues(path13, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path12);
+    iss.path.unshift(path13);
     return iss;
   });
 }
@@ -9311,16 +9311,16 @@ function flattenError(error61, mapper = (issue2) => issue2.message) {
 }
 function formatError(error61, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error62, path12 = []) => {
+  const processError = (error62, path13 = []) => {
     for (const issue2 of error62.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       } else {
-        const fullpath = [...path12, ...issue2.path];
+        const fullpath = [...path13, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -9359,17 +9359,17 @@ function formatError(error61, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error61, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error62, path12 = []) => {
+  const processError = (error62, path13 = []) => {
     var _a3;
     for (const issue2 of error62.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       } else {
-        const fullpath = [...path12, ...issue2.path];
+        const fullpath = [...path13, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9408,8 +9408,8 @@ function treeifyError(error61, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path12 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path12) {
+  const path13 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path13) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -22461,10 +22461,10 @@ function _slugify() {
   return /* @__PURE__ */ _overwrite((input2) => slugify(input2));
 }
 // @__NO_SIDE_EFFECTS__
-function _array(Class2, element, params) {
+function _array(Class2, element2, params) {
   return new Class2({
     type: "array",
-    element,
+    element: element2,
     // get element() {
     //   return element;
     // },
@@ -22920,8 +22920,8 @@ function encodeJSONPointerSegment(segment) {
   return segment.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 function extractDefs(ctx, schema) {
-  const root = ctx.seen.get(schema);
-  if (!root)
+  const root2 = ctx.seen.get(schema);
+  if (!root2)
     throw new Error("Unprocessed schema. This is a bug in Zod.");
   if (ctx.external && ctx.sharedDefsExtractedFor === ctx.external)
     return;
@@ -22950,7 +22950,7 @@ function extractDefs(ctx, schema) {
     }
     const uriPrefix = `#`;
     const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
-    if (entry[1] === root && !entry[1].schema.id) {
+    if (entry[1] === root2 && !entry[1].schema.id) {
       return { ref: uriPrefix };
     }
     const defId = entry[1].schema.id ?? `__schema${ctx.counter++}`;
@@ -23122,8 +23122,8 @@ function foldIntersection(json2) {
   assignProps(json2, folded);
 }
 function finalize(ctx, schema) {
-  const root = ctx.seen.get(schema);
-  if (!root)
+  const root2 = ctx.seen.get(schema);
+  if (!root2)
     throw new Error("Unprocessed schema. This is a bug in Zod.");
   const flattenRef = (zodSchema) => {
     const seen = ctx.seen.get(zodSchema);
@@ -23234,7 +23234,7 @@ function finalize(ctx, schema) {
       throw new Error("Schema is missing an `id` property");
     result.$id = ctx.external.uri(id);
   }
-  assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
+  assignProps(result, root2.defId ? root2.schema : root2.def ?? root2.schema);
   const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
   if (rootMetaId !== void 0 && result.id === rootMetaId)
     delete result.id;
@@ -25115,8 +25115,8 @@ var ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
     return this.element;
   }
 });
-function array(element, params) {
-  return _array(ZodArray, element, params);
+function array(element2, params) {
+  return _array(ZodArray, element2, params);
 }
 function keyof(schema) {
   const shape = schema._zod.def.shape;
@@ -25919,13 +25919,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path12 = ref.slice(1).split("/").filter(Boolean);
-  if (path12.length === 0) {
+  const path13 = ref.slice(1).split("/").filter(Boolean);
+  if (path13.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path12[0] === defsKey) {
-    const key = path12[1] === void 0 ? void 0 : decodeJSONPointerSegment(path12[1]);
+  if (path13[0] === defsKey) {
+    const key = path13[1] === void 0 ? void 0 : decodeJSONPointerSegment(path13[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -26251,8 +26251,8 @@ function convertBaseSchema(schema, ctx) {
           zodSchema = zodSchema.check(z.maxLength(schema.maxItems));
         }
       } else if (items !== void 0) {
-        const element = convertSchema(items, ctx);
-        let arraySchema = z.array(element);
+        const element2 = convertSchema(items, ctx);
+        let arraySchema = z.array(element2);
         if (typeof schema.minItems === "number") {
           arraySchema = arraySchema.min(schema.minItems);
         }
@@ -26971,7 +26971,7 @@ function createRoute(p) {
   return { model: p.mode === "mad_max" ? "parametric" : p.mode || p.shape_model || "auto", effort: p.mode === "mad_max" ? "mad_max" : p.effort || "low" };
 }
 function validateMode(p, ctx) {
-  const refuse = (code, message, path12 = []) => ctx.addIssue({ code: "custom", message: `${code}: ${message}`, path: path12 });
+  const refuse = (code, message, path13 = []) => ctx.addIssue({ code: "custom", message: `${code}: ${message}`, path: path13 });
   if (p.mode === "auto") {
     const allowed2 = /* @__PURE__ */ new Set(["mode", "source", "files", "name", "description", "workspace", "engine", "image_path", "image_paths", "mesh_path", "quality", "dryRun", "request_id", "source_urls", "source_up_axis", "meters_per_unit"]);
     const conflicts = Object.keys(p).filter((field) => p[field] !== void 0 && !allowed2.has(field));
@@ -27336,8 +27336,8 @@ async function messageScene(client, sceneId, input2 = {}) {
   }
 }
 function listScenes(client, input2) {
-  const { workspace, ...query } = listScenesSchema.parse(input2);
-  return client.request(`workspaces/${workspace}/scene-generations${Object.keys(query).length ? `?${new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]))}` : ""}`);
+  const { workspace: workspace2, ...query } = listScenesSchema.parse(input2);
+  return client.request(`workspaces/${workspace2}/scene-generations${Object.keys(query).length ? `?${new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]))}` : ""}`);
 }
 function answerScene(client, input2) {
   const { scene_id, ...body } = answerSceneSchema.parse(input2);
@@ -27846,6 +27846,325 @@ async function downloadScene(client, input2) {
   }
 }
 
+// src/simulations.js
+import { createHash as createHash3 } from "node:crypto";
+import { lstat as lstat4, mkdir as mkdir4, open as open4, readdir, unlink as unlink3 } from "node:fs/promises";
+import path5 from "node:path";
+var objectId = external_exports.string().regex(/^[a-fA-F0-9]{24}$/, "Expected a 24-character hex ID.");
+var digest = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/, "Expected a SHA-256 digest.");
+var taskId = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/, "Invalid simulation task ID.");
+var workspace = objectId.describe("Workspace ID. Omit it when the API key has one workspace.").optional();
+var task = { task_id: taskId.describe("task_id returned by palatial_create_simulation."), workspace };
+var element = external_exports.string().min(1).max(128);
+var createSimulationSchema = external_exports.object({
+  request_id: external_exports.string().uuid().describe("Stable UUID for this simulation. The same ID continues the same draft: it resumes uploads and applies changed inputs. Use a new one only for a different simulation."),
+  workspace,
+  recording_path: external_exports.string().min(1).describe("Local robot recording: a DROID episode folder (trajectory.h5, one metadata_*.json, recordings/MP4/*.mp4) or one .mcap file. Only these files are uploaded. Keep passing it on later calls or omit it to keep the uploaded recording.").optional(),
+  scene_id: objectId.describe("Existing scene from palatial_get_simulation without task_id. New scenes cannot be built here.").optional(),
+  scene_version: digest.describe("version of that scene, from the same list. Required with scene_id.").optional(),
+  replays: external_exports.number().int().min(1).max(20).describe("How many times to replay the recording. Default 10.").optional(),
+  spend_cap_usd: external_exports.number().positive().max(1e3).describe("Most compute the run may use, in USD. Default 25. It is a limit, not a charge.").optional(),
+  goal: external_exports.object({
+    object_element_id: element,
+    target_element_id: element,
+    support_element_id: element,
+    instruction: external_exports.string().trim().min(1).max(2e3).optional()
+  }).strict().nullable().describe("Placement to judge, with element_id values from scene_elements of the draft. Omit it to only measure how closely the robot follows a DROID recording. null removes it.").optional(),
+  time_limit_seconds: external_exports.number().int().min(1).max(3600).nullable().describe("Time limit per replay, only with a goal. null removes it.").optional(),
+  robot: external_exports.string().regex(/^[A-Za-z0-9_.-]{1,128}$/).describe("Robot from the list, only for an MCAP recording. DROID recordings name their own.").optional(),
+  calibration_mapping_path: external_exports.string().min(1).describe("Local channel mapping (JSON or YAML), only for an MCAP recording.").optional(),
+  calibration_extrinsics_path: external_exports.string().min(1).describe("Optional local camera extrinsics, only for an MCAP recording.").optional()
+}).strict().refine((input2) => !input2.scene_id === !input2.scene_version, { path: ["scene_version"], message: "Pass scene_id and scene_version together." }).refine((input2) => !input2.calibration_extrinsics_path || input2.calibration_mapping_path, { path: ["calibration_mapping_path"], message: "Extrinsics need calibration_mapping_path." });
+var getSimulationSchema = external_exports.object({ task_id: task.task_id.optional(), workspace }).strict();
+var startSimulationSchema = external_exports.object({
+  ...task,
+  expected_revision: external_exports.number().int().positive().describe("revision of the plan the user approved."),
+  plan_digest: digest.describe("plan_digest of the plan the user approved."),
+  confirm_spend: external_exports.literal(true).describe("The user's explicit yes to run this exact plan up to its spending cap. Ask first; never set it on your own.")
+}).strict();
+var stopSimulationSchema = external_exports.object(task).strict();
+var downloadSimulationSchema = external_exports.object({ ...task, output_dir: external_exports.string().min(1).describe("Local folder for the results ZIP.") }).strict();
+var PLANNING_MS = 9e4;
+var PARALLEL_FILES = 3;
+var PART_ATTEMPTS = 3;
+var seconds = (value) => value * 1e3;
+async function workspaceOf(client, input2) {
+  if (input2.workspace) return input2.workspace.toLowerCase();
+  const { workspaces = [] } = await client.doctor();
+  if (workspaces.length === 1) return workspaces[0].id;
+  throw new Error(workspaces.length ? `Pass workspace, one of: ${workspaces.map((item) => `${item.id} (${item.name})`).join(", ")}.` : "This API key has no workspace.");
+}
+var root = (space, id) => `workspaces/${space}/simulation-tasks${id ? `/${encodeURIComponent(id)}` : ""}`;
+async function send(client, route2, body, method = "POST") {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await client.request(route2, { method, body, structuredErrors: true, timeoutMs: PLANNING_MS });
+    } catch (error61) {
+      const lost = error61.transport || error61.status >= 500 && !error61.code;
+      if (!lost || attempt >= 3) throw error61;
+      await client.sleep(seconds(3 * attempt));
+    }
+  }
+}
+async function whileWaking(client, action) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await action();
+    } catch (error61) {
+      if (error61.code !== "SIMULATION_PLAN_UNAVAILABLE" || attempt >= 6) throw error61;
+      await client.sleep(seconds(5));
+    }
+  }
+}
+var MEDIA = { ".mp4": "video/mp4", ".json": "application/json", ".yaml": "application/yaml", ".yml": "application/yaml", ".h5": "application/x-hdf5", ".mcap": "application/octet-stream" };
+async function localFile(filename, purpose, recordingPath = path5.basename(filename)) {
+  const extension = path5.extname(filename).toLowerCase();
+  const name = path5.basename(filename).replaceAll("+", "_");
+  if (!MEDIA[extension]) throw new Error(`${recordingPath} is not a supported ${purpose} file.`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) throw new Error(`${recordingPath} has characters an upload cannot use.`);
+  const { handle, info } = await openRegularFile(filename);
+  try {
+    if (info.size < 1) throw new Error(`${recordingPath} is empty.`);
+    return { filename, name, purpose, path: recordingPath, mediaType: MEDIA[extension], bytes: info.size, sha256: await digestHandle(handle, info.size) };
+  } finally {
+    await handle.close();
+  }
+}
+async function readRecording(recordingPath) {
+  assertLocalPath(recordingPath);
+  const location = path5.resolve(recordingPath);
+  let info;
+  try {
+    info = await lstat4(location);
+  } catch (error61) {
+    if (error61.code === "ENOENT") throw new Error("recording_path does not exist.");
+    throw error61;
+  }
+  if (info.isFile() && path5.extname(location).toLowerCase() === ".mcap") return { format: "mcap", files: [await localFile(location, "recording")] };
+  if (!info.isDirectory()) throw new Error("recording_path must be a DROID episode folder or one .mcap file.");
+  const names = async (directory) => {
+    try {
+      return (await readdir(path5.join(location, directory), { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name).sort();
+    } catch (error61) {
+      if (error61.code === "ENOENT") return [];
+      throw error61;
+    }
+  };
+  const top = await names(".");
+  const metadata = top.filter((name) => /^metadata_[^/]+\.json$/i.test(name));
+  const videos = (await names("recordings/MP4")).filter((name) => /\.mp4$/i.test(name) && !name.startsWith("."));
+  if (!top.includes("trajectory.h5")) throw new Error("The recording folder has no trajectory.h5 at its top level.");
+  if (metadata.length !== 1) throw new Error(`The recording folder needs exactly one metadata_*.json at its top level; it has ${metadata.length}.`);
+  if (!videos.length) throw new Error("The recording folder has no MP4 files in recordings/MP4.");
+  if (videos.length > 62) throw new Error("A recording can have at most 64 files.");
+  const files = [];
+  for (const relative of ["trajectory.h5", metadata[0], ...videos.map((name) => `recordings/MP4/${name}`)]) files.push(await localFile(path5.join(location, relative), "recording", relative));
+  return { format: "droid_raw", files };
+}
+function uploadUuid2(requestId, file2) {
+  const hex3 = createHash3("sha256").update(JSON.stringify([requestId, file2.purpose, file2.path, file2.sha256])).digest("hex");
+  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-4${hex3.slice(13, 16)}-a${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
+}
+async function uploadFile(client, route2, requestId, file2, progress) {
+  const reserved = await send(client, `${route2}/uploads`, { request_id: uploadUuid2(requestId, file2), purpose: file2.purpose, filename: file2.name, media_type: file2.mediaType, bytes: file2.bytes });
+  const { upload_id: id, part_size_bytes: size, part_count: count } = reserved;
+  if (!/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(size) || size < 1 || count !== Math.ceil(file2.bytes / size) || !Array.isArray(reserved.completed_parts)) throw new Error("Palatial returned invalid upload instructions.");
+  const parts = new Map(reserved.completed_parts.map((part) => [part.part_number, part.etag]));
+  const { handle } = await openRegularFile(file2.filename);
+  try {
+    for (let number4 = 1; number4 <= count; number4++) {
+      const length = Math.min(size, file2.bytes - (number4 - 1) * size);
+      if (reserved.state === "pending" && !parts.has(number4)) {
+        const body = Buffer.alloc(length);
+        const { bytesRead } = await handle.read(body, 0, length, (number4 - 1) * size);
+        if (bytesRead !== length) throw new Error(`${file2.path} changed during upload.`);
+        parts.set(number4, await putPart(client, `${route2}/uploads/${id}`, number4, body, file2.path));
+      }
+      progress.uploaded_bytes += length;
+    }
+  } finally {
+    await handle.close();
+  }
+  const receipt2 = { sha256: file2.sha256, parts: [...parts].sort(([a], [b]) => a - b).map(([part_number, etag]) => ({ part_number, etag })) };
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const { state } = await send(client, `${route2}/uploads/${id}/complete`, receipt2);
+    if (state === "completed") return id;
+    await client.sleep(seconds(2));
+  }
+  throw new Error(`${file2.path} is still being verified. Call again with the same request_id.`);
+}
+async function putPart(client, route2, number4, body, name) {
+  for (let attempt = 1; ; attempt++) {
+    const { parts: [part] = [] } = await send(client, `${route2}/sign-parts`, { part_numbers: [number4] });
+    if (part?.part_number !== number4 || new URL(part.url).protocol !== "https:") throw new Error("Palatial returned invalid upload instructions.");
+    try {
+      const response = await client.fetch(part.url, { method: "PUT", body, headers: { "Content-Length": String(body.length) }, redirect: "error", signal: AbortSignal.timeout(seconds(600)) });
+      const etag = response.headers.get("etag");
+      if (response.ok && etag) return etag;
+    } catch {
+    }
+    if (attempt >= PART_ATTEMPTS) throw new Error(`Uploading ${name} failed. Call again with the same request_id to continue from the last finished part.`);
+    await client.sleep(seconds(2 * attempt));
+  }
+}
+async function uploadAll(client, route2, requestId, files, progress) {
+  const ids = new Array(files.length);
+  let next = 0, failed;
+  await Promise.all(Array.from({ length: Math.min(PARALLEL_FILES, files.length) }, async () => {
+    while (!failed && next < files.length) {
+      const index = next++;
+      try {
+        ids[index] = await uploadFile(client, route2, requestId, files[index], progress);
+      } catch (error61) {
+        failed ??= error61;
+      }
+    }
+  }));
+  if (failed) throw failed;
+  return ids;
+}
+var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+var sameFiles = (saved, files) => saved?.length === files.length && files.every((file2, index) => saved[index].path === file2.path && saved[index].sha256 === file2.sha256);
+async function prepare(client, input2, progress) {
+  const space = await workspaceOf(client, input2);
+  const recording = input2.recording_path ? await readRecording(input2.recording_path) : void 0;
+  const calibration = [];
+  for (const filename of [input2.calibration_mapping_path, input2.calibration_extrinsics_path]) if (filename) {
+    assertLocalPath(filename);
+    calibration.push(await localFile(path5.resolve(filename), "calibration"));
+  }
+  const draft = await whileWaking(client, () => send(client, root(space), { request_id: input2.request_id }));
+  if (draft.started || !["draft", "ready_to_confirm"].includes(draft.status)) return draft;
+  const route2 = root(space, draft.task_id), saved = draft.inputs, change = {};
+  if (recording && !(saved.recording?.format === recording.format && sameFiles(saved.recording.files, recording.files))) {
+    progress.total_bytes += recording.files.reduce((sum, file2) => sum + file2.bytes, 0);
+    const ids = await uploadAll(client, route2, input2.request_id, recording.files, progress);
+    change.recording = { format: recording.format, files: recording.files.map((file2, index) => ({ upload_id: ids[index], path: file2.path })) };
+  }
+  if (calibration.length) {
+    progress.total_bytes += calibration.reduce((sum, file2) => sum + file2.bytes, 0);
+    const [mapping, extrinsics] = await uploadAll(client, route2, input2.request_id, calibration, progress);
+    const value = { mapping_upload_id: mapping, ...extrinsics ? { extrinsics_upload_id: extrinsics } : {} };
+    if (change.recording || !same(value, saved.calibration)) change.calibration = value;
+  }
+  if (input2.scene_id) {
+    const scene = { scene_id: input2.scene_id.toLowerCase(), version: input2.scene_version };
+    if (!same(scene, saved.scene)) change.scene = scene;
+  }
+  if (input2.robot !== void 0 && (change.recording || input2.robot !== saved.robot)) change.robot = input2.robot;
+  for (const field of ["replays", "spend_cap_usd", "time_limit_seconds"]) if (input2[field] !== void 0 && input2[field] !== saved[field]) change[field] = input2[field];
+  if (input2.goal !== void 0) {
+    const goal = input2.goal && { instruction: input2.goal.instruction ?? null, object_element_id: input2.goal.object_element_id, target_element_id: input2.goal.target_element_id, support_element_id: input2.goal.support_element_id };
+    if (!same(goal, saved.goal)) change.goal = input2.goal;
+  }
+  if (!Object.keys(change).length) return draft;
+  return whileWaking(client, () => send(client, route2, { expected_revision: draft.revision, ...change }, "PATCH"));
+}
+var running = /* @__PURE__ */ new Map();
+async function createSimulation(client, input2, { waitMs } = {}) {
+  const parsed = createSimulationSchema.parse(input2);
+  const key = JSON.stringify([client.base.href, parsed.request_id]);
+  const identity = JSON.stringify(parsed);
+  let job = running.get(key);
+  if (job && job.identity !== identity) throw new Error("This request_id is still uploading with other inputs. Wait for it to finish, then send the change.");
+  if (!job) {
+    const progress = { uploaded_bytes: 0, total_bytes: 0 };
+    job = { identity, progress, result: prepare(client, parsed, progress).finally(() => running.delete(key)) };
+    job.result.catch(() => {
+    });
+    running.set(key, job);
+  }
+  if (waitMs === void 0) return job.result;
+  let timer;
+  const waiting = new Promise((resolve) => {
+    timer = setTimeout(resolve, waitMs, null);
+  });
+  try {
+    return await Promise.race([job.result, waiting]) ?? {
+      status: job.progress.total_bytes ? "uploading" : "preparing",
+      request_id: parsed.request_id,
+      ...job.progress,
+      next_action: "call_again",
+      message: "Still working in the background. Call palatial_create_simulation again with exactly the same input for the plan; nothing is sent twice."
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function getSimulation(client, input2 = {}) {
+  const parsed = getSimulationSchema.parse(input2);
+  const space = await workspaceOf(client, parsed);
+  const read = (route2) => client.request(route2, { structuredErrors: true, timeoutMs: PLANNING_MS });
+  if (parsed.task_id) return read(root(space, parsed.task_id));
+  const [options, recent] = await Promise.all([read(`workspaces/${space}/simulation-scenes`), read(`${root(space)}?limit=20`)]);
+  const { scenes = [], ...rest } = options;
+  return {
+    workspace: space,
+    ...rest,
+    scenes: scenes.filter((scene) => scene.selectable),
+    unusable_scenes: scenes.filter((scene) => !scene.selectable && scene.current).map(({ scene_id, label, unusable_reason }) => ({ scene_id, label, reason: unusable_reason?.message })),
+    tasks: recent.tasks
+  };
+}
+async function startSimulation(client, input2) {
+  const { task_id, workspace: _workspace, ...body } = startSimulationSchema.parse(input2);
+  return send(client, `${root(await workspaceOf(client, input2), task_id)}/start`, body);
+}
+async function stopSimulation(client, input2) {
+  const { task_id } = stopSimulationSchema.parse(input2);
+  return send(client, `${root(await workspaceOf(client, input2), task_id)}/stop`, {});
+}
+async function downloadSimulation(client, input2) {
+  const { task_id, output_dir } = downloadSimulationSchema.parse(input2);
+  const directory = await resolveOutputDirectory(output_dir);
+  const route2 = `${root(await workspaceOf(client, input2), task_id)}/results`;
+  const results = await client.request(route2, { structuredErrors: true, timeoutMs: PLANNING_MS });
+  const { bytes: size, sha256: sha2562 } = results.package ?? {};
+  if (!/^[a-f0-9]{64}$/.test(sha2562) || !Number.isSafeInteger(size) || size < 1) throw new Error("Palatial returned an invalid results package.");
+  const file2 = path5.join(directory, `${task_id}-results.zip`);
+  const receipt2 = (cached2) => ({ task_id, file: file2, bytes: size, sha256: sha2562, cached: cached2, summary: results.summary, replays: results.replays });
+  try {
+    if ((await digestRegularFile(file2, size)).sha256 === sha2562) return receipt2(true);
+    throw new Error("Output already exists. Choose a new output directory.");
+  } catch (error61) {
+    if (error61.code === "EFBIG") throw new Error("Output already exists. Choose a new output directory.");
+    if (error61.code !== "ENOENT") throw error61;
+  }
+  await mkdir4(directory, { recursive: true });
+  await assertResolvedDirectory(directory);
+  const handle = await open4(file2, "wx", 384);
+  const controller = new AbortController();
+  let complete = false, idle;
+  const armIdle = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => controller.abort(new Error("Results download timed out without progress.")), seconds(60));
+  };
+  try {
+    armIdle();
+    const response = await client.request(`${route2}/package`, { raw: true, structuredErrors: true, timeoutMs: null, signal: controller.signal });
+    if (!response.ok || !response.body || response.headers.get("etag") !== `"${sha2562}"`) throw new Error("The results package does not match its description. Try again.");
+    const hash3 = createHash3("sha256");
+    let received = 0;
+    for await (const chunk of response.body) {
+      armIdle();
+      received += chunk.byteLength;
+      if (received > size) break;
+      hash3.update(chunk);
+      await handle.writeFile(chunk);
+    }
+    if (received !== size || hash3.digest("hex") !== sha2562) throw new Error("The downloaded results failed their checksum. Try again.");
+    await handle.sync();
+    complete = true;
+  } finally {
+    clearTimeout(idle);
+    if (!complete) controller.abort();
+    await handle.close();
+    if (!complete) await unlink3(file2).catch(() => {
+    });
+  }
+  return receipt2(false);
+}
+
 // src/upload-progress.js
 function progressUpload(body, { stallTimeoutMs = 6e4, responseTimeoutMs = 12e4, onStreamEnd } = {}) {
   const controller = new AbortController();
@@ -27873,18 +28192,18 @@ function progressUpload(body, { stallTimeoutMs = 6e4, responseTimeoutMs = 12e4, 
 }
 
 // src/agent-sources.js
-import path6 from "node:path";
-import { createHash as createHash3, randomUUID as randomUUID5 } from "node:crypto";
-import { mkdir as mkdir4, open as open4, unlink as unlink3, rename as rename2 } from "node:fs/promises";
+import path7 from "node:path";
+import { createHash as createHash4, randomUUID as randomUUID5 } from "node:crypto";
+import { mkdir as mkdir5, open as open5, unlink as unlink4, rename as rename2 } from "node:fs/promises";
 
 // src/agent-file-limits.js
-import path5 from "node:path";
+import path6 from "node:path";
 var agentFileMaxBytes = 1024 ** 3;
 var agentVideoMaxBytes = 300 * 1024 ** 2;
 var agentVideoMaxSeconds = 120;
 var agentVideoLimitMessage = "Videos must be at most 300 MiB (314572800 bytes), the current Mad Max processing limit. Use a smaller video.";
 function isAgentVideo(file2) {
-  return [".mp4", ".mov"].includes(path5.extname(file2.originalName || file2.name || "").toLowerCase()) || file2.kind === "video" || ["video/mp4", "video/quicktime"].includes((file2.mimeType || "").toLowerCase());
+  return [".mp4", ".mov"].includes(path6.extname(file2.originalName || file2.name || "").toLowerCase()) || file2.kind === "video" || ["video/mp4", "video/quicktime"].includes((file2.mimeType || "").toLowerCase());
 }
 function assertAgentFileSize(file2) {
   if (isAgentVideo(file2) && file2.sizeBytes > agentVideoMaxBytes)
@@ -27963,8 +28282,8 @@ var statusOf = (error61) => error61?.http_status ?? error61?.status;
 function retryAfterMs(error61) {
   const header = error61?.retryAfter;
   if (header === void 0 || header === null) return 1e3;
-  const seconds = /^\d+$/.test(header.trim()) ? Number(header.trim()) : (Date.parse(header) - Date.now()) / 1e3;
-  return Math.min(Math.max(Number.isFinite(seconds) ? seconds : 1, 0) * 1e3, RETRY_STARTING_MAX_WAIT_MS);
+  const seconds2 = /^\d+$/.test(header.trim()) ? Number(header.trim()) : (Date.parse(header) - Date.now()) / 1e3;
+  return Math.min(Math.max(Number.isFinite(seconds2) ? seconds2 : 1, 0) * 1e3, RETRY_STARTING_MAX_WAIT_MS);
 }
 function replayWait(budget, error61) {
   const status = statusOf(error61);
@@ -28091,41 +28410,41 @@ function hasUploadIdentity(upload, assetId) {
   return typeof upload?.key === "string" && upload.key.startsWith(`uploads/projects/${assetId}/uploads/`) && typeof upload.uploadId === "string" && !!upload.uploadId && typeof upload.completionToken === "string" && !!upload.completionToken;
 }
 function assertUploadCheckpoint(checkpoint, assetId, source) {
-  if (!source || !hasUploadIdentity(checkpoint, assetId) || checkpoint.filename !== path6.basename(source.path) || checkpoint.size !== source.size || checkpoint.digest !== source.sha256 || !Array.isArray(checkpoint.parts) || checkpoint.parts.length > Math.ceil(source.size / sourcePartBytes) || checkpoint.parts.some((part, index) => part?.partNumber !== index + 1 || typeof part.eTag !== "string" || !part.eTag)) {
+  if (!source || !hasUploadIdentity(checkpoint, assetId) || checkpoint.filename !== path7.basename(source.path) || checkpoint.size !== source.size || checkpoint.digest !== source.sha256 || !Array.isArray(checkpoint.parts) || checkpoint.parts.length > Math.ceil(source.size / sourcePartBytes) || checkpoint.parts.some((part, index) => part?.partNumber !== index + 1 || typeof part.eTag !== "string" || !part.eTag)) {
     throw new Error("Saved source upload does not match this request. Inspect the original receipt before retrying.");
   }
 }
 async function hashSourceParts(handle, size) {
-  const full = createHash3("sha256");
+  const full = createHash4("sha256");
   const partHashes = [];
   for (let offset = 0; offset < size; offset += sourcePartBytes) {
     const buffer = Buffer.alloc(Math.min(sourcePartBytes, size - offset));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
     if (bytesRead !== buffer.length) throw new Error("Source file changed during upload.");
     full.update(buffer);
-    partHashes.push(createHash3("sha256").update(buffer).digest("hex"));
+    partHashes.push(createHash4("sha256").update(buffer).digest("hex"));
   }
   return { digest: full.digest("hex"), partHashes };
 }
 async function uploadAgentSource(client, input2, { source, checkpoint, saveCheckpoint } = {}) {
   const p = agentSourceUploadSchema.parse(input2);
   assertLocalPath(p.file_path);
-  const ext = path6.extname(p.file_path).toLowerCase();
+  const ext = path7.extname(p.file_path).toLowerCase();
   if (!extensions.has(ext)) throw new Error("Unsupported Agent source file type.");
-  const filename = path6.basename(p.file_path);
+  const filename = path7.basename(p.file_path);
   if (filename.length > 240 || filename.includes("..") || /[\\/\x00-\x1f]/.test(filename)) throw new Error("Use a plain source filename.");
   const opened = await openRegularFile(p.file_path);
   try {
     const bytes = opened.info.size;
     assertAgentFileSize({ originalName: filename, sizeBytes: bytes });
-    const { digest, partHashes } = await hashSourceParts(opened.handle, bytes);
-    if (source && (source.sha256 !== digest || source.size !== bytes)) throw new Error("A source changed before upload.");
+    const { digest: digest2, partHashes } = await hashSourceParts(opened.handle, bytes);
+    if (source && (source.sha256 !== digest2 || source.size !== bytes)) throw new Error("A source changed before upload.");
     const route2 = `agent/assets/${p.asset_id}/sources`;
-    if (checkpoint !== void 0) assertUploadCheckpoint(checkpoint, p.asset_id, { path: p.file_path, size: bytes, sha256: digest });
+    if (checkpoint !== void 0) assertUploadCheckpoint(checkpoint, p.asset_id, { path: p.file_path, size: bytes, sha256: digest2 });
     const upload = checkpoint ?? await client.request(`${route2}/init`, { method: "POST", structuredErrors: true, body: { fileName: filename, sizeBytes: bytes } });
     if (!hasUploadIdentity(upload, p.asset_id)) throw new Error("Invalid source upload receipt. Inspect the project before retrying.");
     const parts = checkpoint?.parts ?? [];
-    const progress = { key: upload.key, uploadId: upload.uploadId, completionToken: upload.completionToken, filename, size: bytes, digest, parts };
+    const progress = { key: upload.key, uploadId: upload.uploadId, completionToken: upload.completionToken, filename, size: bytes, digest: digest2, parts };
     if (!checkpoint && saveCheckpoint) await saveCheckpoint(progress);
     for (let partNumber = parts.length + 1; partNumber <= partHashes.length; partNumber++) {
       const offset = (partNumber - 1) * sourcePartBytes;
@@ -28135,7 +28454,7 @@ async function uploadAgentSource(client, input2, { source, checkpoint, saveCheck
       if (!/^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/i.test(url2.hostname)) throw new Error("Source upload URL is outside Palatial object storage.");
       const buffer = Buffer.alloc(Math.min(sourcePartBytes, bytes - offset));
       const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, offset);
-      if (bytesRead !== buffer.length || createHash3("sha256").update(buffer).digest("hex") !== partHashes[partNumber - 1]) {
+      if (bytesRead !== buffer.length || createHash4("sha256").update(buffer).digest("hex") !== partHashes[partNumber - 1]) {
         throw new Error("Source file changed during upload.");
       }
       let response;
@@ -28164,20 +28483,20 @@ async function uploadAgentSource(client, input2, { source, checkpoint, saveCheck
       if (saveCheckpoint) await saveCheckpoint(progress);
     }
     const finalInfo = await opened.handle.stat();
-    if (finalInfo.size !== bytes || await digestHandle(opened.handle, bytes) !== digest) throw new Error("Source file changed during upload; no source was finalized.");
+    if (finalInfo.size !== bytes || await digestHandle(opened.handle, bytes) !== digest2) throw new Error("Source file changed during upload; no source was finalized.");
     return await client.request(`${route2}/complete`, { method: "POST", structuredErrors: true, body: { key: upload.key, uploadId: upload.uploadId, completionToken: upload.completionToken, sizeBytes: bytes, parts } });
   } finally {
     await opened.handle.close();
   }
 }
 function agentMultipart(intent, sources) {
-  for (const source of sources) assertAgentFileSize({ originalName: path6.basename(source.path), sizeBytes: source.size });
+  for (const source of sources) assertAgentFileSize({ originalName: path7.basename(source.path), sizeBytes: source.size });
   const boundary = `palatial-${randomUUID5()}`;
   const fields = sources.map((source, index) => ({
     part: `file${index}`,
-    originalName: path6.basename(source.path),
-    kind: mimeTypes.get(path6.extname(source.path).toLowerCase())?.startsWith("image/") ? "image" : [".mp4", ".mov"].includes(path6.extname(source.path).toLowerCase()) ? "video" : [".pdf", ".txt"].includes(path6.extname(source.path).toLowerCase()) ? "document" : "cad",
-    mimeType: mimeTypes.get(path6.extname(source.path).toLowerCase()) || "application/octet-stream",
+    originalName: path7.basename(source.path),
+    kind: mimeTypes.get(path7.extname(source.path).toLowerCase())?.startsWith("image/") ? "image" : [".mp4", ".mov"].includes(path7.extname(source.path).toLowerCase()) ? "video" : [".pdf", ".txt"].includes(path7.extname(source.path).toLowerCase()) ? "document" : "cad",
+    mimeType: mimeTypes.get(path7.extname(source.path).toLowerCase()) || "application/octet-stream",
     sha256: source.sha256,
     sizeBytes: source.size
   }));
@@ -28204,7 +28523,7 @@ Content-Type: ${file2.mimeType}\r
       try {
         if (opened.info.size !== source.size || await digestHandle(opened.handle, source.size) !== source.sha256) throw new Error("A source changed before submission.");
         yield prefixes[index];
-        const hash3 = createHash3("sha256");
+        const hash3 = createHash4("sha256");
         for (let offset = 0; offset < source.size; ) {
           const buffer = Buffer.alloc(Math.min(64 * 1024, source.size - offset));
           const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, offset);
@@ -28250,26 +28569,26 @@ async function submitPrepared(client, intent, files, budget) {
   const sources = [];
   for (const filename of files) {
     assertLocalPath(filename);
-    const name = path6.basename(filename);
-    if (!extensions.has(path6.extname(filename).toLowerCase())) throw new Error("Unsupported Agent source file type.");
+    const name = path7.basename(filename);
+    if (!extensions.has(path7.extname(filename).toLowerCase())) throw new Error("Unsupported Agent source file type.");
     if (name.length > 240 || name.includes("..") || /[\\/\x00-\x1f]/.test(name)) throw new Error("Use a plain source filename.");
     const opened = await openRegularFile(filename);
     try {
       assertAgentFileSize({ originalName: name, sizeBytes: opened.info.size });
-      sources.push({ path: path6.resolve(filename), size: opened.info.size, sha256: await digestHandle(opened.handle, opened.info.size) });
+      sources.push({ path: path7.resolve(filename), size: opened.info.size, sha256: await digestHandle(opened.handle, opened.info.size) });
     } finally {
       await opened.handle.close();
     }
   }
   if (sources.reduce((sum, source) => sum + source.size, 0) > agentFileMaxBytes) throw new Error("One Agent request supports at most 1 GiB of files.");
-  const fingerprint = createHash3("sha256").update(canonicalJson({ intent, sources })).digest("hex");
+  const fingerprint = createHash4("sha256").update(canonicalJson({ intent, sources })).digest("hex");
   const { requestId, ...rest } = intent;
-  const legacyFingerprints = [intent, { ...rest, requestId }].map((order) => createHash3("sha256").update(JSON.stringify({ intent: order, sources })).digest("hex"));
-  const owner = createHash3("sha256").update(JSON.stringify([client.base.href, client.apiKey, intent.requestId])).digest("hex");
+  const legacyFingerprints = [intent, { ...rest, requestId }].map((order) => createHash4("sha256").update(JSON.stringify({ intent: order, sources })).digest("hex"));
+  const owner = createHash4("sha256").update(JSON.stringify([client.base.href, client.apiKey, intent.requestId])).digest("hex");
   const directory = await resolveOutputDirectory(client.receiptDir);
-  await mkdir4(directory, { recursive: true, mode: 448 });
+  await mkdir5(directory, { recursive: true, mode: 448 });
   await assertResolvedDirectory(directory);
-  const receipt2 = path6.join(directory, `agent-source-intent-${owner}.json`);
+  const receipt2 = path7.join(directory, `agent-source-intent-${owner}.json`);
   const readReceipt = async () => {
     const bytes = await readCappedRegularFile(receipt2, intentReceiptMaxBytes);
     if (!bytes) return void 0;
@@ -28277,7 +28596,7 @@ async function submitPrepared(client, intent, files, budget) {
     if (saved.fingerprint !== fingerprint && !legacyFingerprints.includes(saved.fingerprint)) throw new Error("Request ID already has different intent or source bytes. Preserve the original request and inspect its receipt.");
     return saved;
   };
-  const lock = await open4(`${receipt2}.lock`, "wx", 384).catch((error61) => {
+  const lock = await open5(`${receipt2}.lock`, "wx", 384).catch((error61) => {
     if (error61.code === "EEXIST") throw new Error("This intent is already being prepared. Preserve request_id and inspect its local receipt before retrying.");
     throw error61;
   });
@@ -28292,7 +28611,7 @@ async function submitPrepared(client, intent, files, budget) {
     const multipart = agentMultipart(intent, sources);
     const save = async () => {
       const temporary = `${receipt2}.${randomUUID5()}.tmp`;
-      const handle = await open4(temporary, "wx", 384);
+      const handle = await open5(temporary, "wx", 384);
       try {
         await handle.writeFile(JSON.stringify(saved) + "\n");
         await handle.close();
@@ -28300,7 +28619,7 @@ async function submitPrepared(client, intent, files, budget) {
       } catch (error61) {
         await handle.close().catch(() => {
         });
-        await unlink3(temporary).catch(() => {
+        await unlink4(temporary).catch(() => {
         });
         throw error61;
       }
@@ -28362,7 +28681,7 @@ async function submitPrepared(client, intent, files, budget) {
     }
   } finally {
     await lock.close();
-    await unlink3(`${receipt2}.lock`).catch(() => {
+    await unlink4(`${receipt2}.lock`).catch(() => {
     });
   }
 }
@@ -28549,11 +28868,11 @@ function validateCreate(input2) {
     if (!p.files?.length) throw new Error("source=files requires files.");
     const perType = ["image_path", "image_paths", "views", "mesh_path", "datasheet_path", "reference_mesh_path"].filter((field) => p[field] !== void 0);
     if (perType.length) throw new Error(`source=files takes every input in files; remove ${perType.join(", ")}.`);
-    const names = p.files.map((file2) => path7.basename(file2.path));
+    const names = p.files.map((file2) => path8.basename(file2.path));
     if (new Set(names).size !== names.length) throw new Error("Files in files must have distinct file names.");
     for (const file2 of p.files) {
-      const ext = path7.extname(file2.path).toLowerCase();
-      if (file2.purpose && !MODEL_EXTENSIONS.has(ext)) throw new Error(`Only 3D files take a purpose; ${path7.basename(file2.path)} is not one.`);
+      const ext = path8.extname(file2.path).toLowerCase();
+      if (file2.purpose && !MODEL_EXTENSIONS.has(ext)) throw new Error(`Only 3D files take a purpose; ${path8.basename(file2.path)} is not one.`);
       if (file2.purpose === "shape_reference" && !SHAPE_REFERENCE_EXTENSIONS.has(ext)) throw new Error("A shape_reference must be a GLB, STEP, OBJ, STL or PLY file.");
     }
     return p;
@@ -28602,7 +28921,7 @@ function validateCreate(input2) {
   if (p.source === "image" && (p.units || p.up_direction)) throw new Error("units and up_direction are not accepted for image input; include requested dimensions and orientation in the description.");
   if (p.source === "cad" && !p.image_path && p.apply_textures === true) throw new Error("apply_textures=true requires a CAD reference image_path.");
   if (p.source === "cad") {
-    const extension = path7.extname(p.mesh_path).toLowerCase();
+    const extension = path8.extname(p.mesh_path).toLowerCase();
     if (DIRECT_MESH_EXTENSIONS.has(extension) && extension !== ".glb") {
       const keeping = p.image_path && p.apply_textures === false || p.keep_existing_textures === true || p.physics_validation_only === true;
       if (keeping) throw new Error("This direct mesh cannot preserve an authored appearance from a single upload. Use a GLB with embedded textures, supply USD/STEP/IGES, or let textures be generated.");
@@ -28751,7 +29070,7 @@ var PalatialApiError = class extends Error {
     Object.assign(this, details);
   }
   toJSON() {
-    const fields = ["http_status", "code", "retryable", "correlationId", "reason", "hint", "remedy", "assetId", "asset_id", "request_id", "earlier_outcome", "last_http_status", "last_code", "turn_sends", "receipt_file", "billingMode", "tokens", "billing", "warnings", "billing_guidance", "next_message", "expected_head"];
+    const fields = ["http_status", "code", "retryable", "correlationId", "reason", "hint", "remedy", "assetId", "asset_id", "request_id", "earlier_outcome", "last_http_status", "last_code", "turn_sends", "receipt_file", "billingMode", "tokens", "billing", "warnings", "billing_guidance", "next_message", "expected_head", "field", "user_action", "current_revision", "active_task_id"];
     return { message: this.message, ...Object.fromEntries(fields.filter((key) => this[key] !== void 0).map((key) => [key, this[key]])) };
   }
 };
@@ -28766,7 +29085,7 @@ function errorWithContext(error61, context, secret) {
   return result;
 }
 async function sha256File(filename) {
-  const hash3 = createHash4("sha256");
+  const hash3 = createHash5("sha256");
   for await (const chunk of createReadStream(filename)) hash3.update(chunk);
   return hash3.digest("hex");
 }
@@ -28775,7 +29094,7 @@ function withRetryAfter(error61, header) {
   return error61;
 }
 var PalatialClient = class {
-  constructor({ apiKey, baseUrl = DEFAULT_API_URL, fetchImpl = fetch, allowHttpForTests = false, timeoutMs = 3e4, autoTimeoutMs = 18e4, maxDownloadBytes = 2 * 1024 ** 3, receiptDir = process.env.PALATIAL_STATE_DIR || path7.join(homedir2(), ".local", "state", "palatial-agent"), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), hostTimeoutMs: hostTimeoutMs2, hostMarginMs, now } = {}) {
+  constructor({ apiKey, baseUrl = DEFAULT_API_URL, fetchImpl = fetch, allowHttpForTests = false, timeoutMs = 3e4, autoTimeoutMs = 18e4, maxDownloadBytes = 2 * 1024 ** 3, receiptDir = process.env.PALATIAL_STATE_DIR || path8.join(homedir2(), ".local", "state", "palatial-agent"), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), hostTimeoutMs: hostTimeoutMs2, hostMarginMs, now } = {}) {
     if (!apiKey?.trim()) throw new Error("Missing Palatial API key.");
     this.apiKey = apiKey.trim();
     this.base = new URL(baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
@@ -28824,7 +29143,7 @@ var PalatialClient = class {
           }
         }
         const denied = typeof payload?.code === "string" && payload.code ? "Access denied" : "Access denied or insufficient credits";
-        const reason = { 400: "Invalid request", 401: "Invalid or expired API key", 403: denied, 404: "Asset or workspace not found", 409: "Request conflicts with asset state", 429: "Rate limit reached" }[response.status] || "Service request failed";
+        const reason = { 400: "Invalid request", 401: "Invalid or expired API key", 403: denied, 404: "Asset or workspace not found", 409: "Request conflicts with asset state", 422: "Request not accepted", 429: "Rate limit reached" }[response.status] || "Service request failed";
         if (route2 === "workspaces" && [401, 403].includes(response.status) && payload?.code === "API_KEY_INVALID") {
           throw withRetryAfter(new PalatialApiError(
             `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run ${cliCommand()} login in your terminal.`,
@@ -28864,6 +29183,10 @@ var PalatialClient = class {
             ...typeof payload.assetId === "string" && assetIdSchema.safeParse(payload.assetId).success ? { assetId: payload.assetId, asset_id: payload.assetId } : {},
             ...typeof payload.reason === "string" && /^[a-z0-9_]{1,64}$/.test(payload.reason) ? { reason: payload.reason } : {},
             ...typeof payload.expected_head === "string" && /^sha256:[a-f0-9]{64}$/.test(payload.expected_head) ? { expected_head: payload.expected_head } : {},
+            ...typeof payload.field === "string" && /^[A-Za-z0-9_.]{1,200}$/.test(payload.field) ? { field: payload.field } : {},
+            ...typeof payload.user_action === "string" ? { user_action: safeMessage(new Error(payload.user_action), this.apiKey).slice(0, 500) } : {},
+            ...Number.isSafeInteger(payload.current_revision) ? { current_revision: payload.current_revision } : {},
+            ...typeof payload.active_task_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(payload.active_task_id) ? { active_task_id: payload.active_task_id } : {},
             ...payload.next_message && typeof payload.next_message === "object" && !Array.isArray(payload.next_message) ? { next_message: safeBillingValue(payload.next_message, this.apiKey) } : {}
           }), retryAfter);
         }
@@ -28920,6 +29243,24 @@ var PalatialClient = class {
   downloadDraftViews(input2) {
     return downloadDraftViews(this, input2);
   }
+  /** Creates or changes a simulation draft and returns its plan; starts nothing. See createSimulation in simulations.js. */
+  createSimulation(input2, options) {
+    return createSimulation(this, input2, options);
+  }
+  /** Reads `{ task_id }`, or without it the workspace's scenes, robots, limits and recent simulations. */
+  getSimulation(input2) {
+    return getSimulation(this, input2);
+  }
+  /** Starts the exact plan the user approved: `{ task_id, expected_revision, plan_digest, confirm_spend: true }`. */
+  startSimulation(input2) {
+    return startSimulation(this, input2);
+  }
+  stopSimulation(input2) {
+    return stopSimulation(this, input2);
+  }
+  downloadSimulation(input2) {
+    return downloadSimulation(this, input2);
+  }
   async doctor() {
     const workspaces = await this.request("workspaces");
     const items = Array.isArray(workspaces) ? workspaces : Array.isArray(workspaces?.data) ? workspaces.data : void 0;
@@ -28938,18 +29279,18 @@ var PalatialClient = class {
         for (const item of Array.isArray(value) ? value : [value]) body.append(key, typeof item === "object" ? JSON.stringify(item) : String(item));
       }
       const addFile = async (field, filename, kind) => {
-        const absolute = path7.resolve(filename);
-        const ext = path7.extname(absolute).toLowerCase();
+        const absolute = path8.resolve(filename);
+        const ext = path8.extname(absolute).toLowerCase();
         if (kind === "image" && ![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) throw new Error("Reference images must be PNG, JPEG, or WebP.");
         if (kind === "pdf" && ext !== ".pdf") throw new Error("Datasheets must be PDF.");
         if (kind === "video" && ![".mp4", ".mov"].includes(ext)) throw new Error("Product videos must be MP4 or MOV.");
         if (kind === "reference_mesh" && ext !== ".glb") throw new Error("Mad Max reference meshes must be GLB.");
-        if (kind === "any" && ![".png", ".jpg", ".jpeg", ".webp", ".pdf"].includes(ext) && !MODEL_EXTENSIONS.has(ext)) throw new Error(`${path7.basename(absolute)} is not a supported input: use a PNG/JPEG/WebP photo, a 3D file, or a PDF.`);
+        if (kind === "any" && ![".png", ".jpg", ".jpeg", ".webp", ".pdf"].includes(ext) && !MODEL_EXTENSIONS.has(ext)) throw new Error(`${path8.basename(absolute)} is not a supported input: use a PNG/JPEG/WebP photo, a 3D file, or a PDF.`);
         const info = await stat2(absolute);
         const maxMiB = kind === "video" ? 300 : 256;
         if (!info.isFile() || info.size === 0 || info.size > maxMiB * 1024 ** 2) throw new Error(`Input must be a nonempty regular file of at most ${maxMiB} MiB.`);
         const type = ext === ".png" ? "image/png" : [".jpg", ".jpeg"].includes(ext) ? "image/jpeg" : ext === ".webp" ? "image/webp" : ext === ".pdf" ? "application/pdf" : ext === ".mp4" ? "video/mp4" : ext === ".mov" ? "video/quicktime" : "application/octet-stream";
-        body.append(field, new Blob([await readFile2(absolute)], { type }), path7.basename(absolute));
+        body.append(field, new Blob([await readFile2(absolute)], { type }), path8.basename(absolute));
       };
       if (source === "image") {
         if (image_path) await addFile("file", image_path, "image");
@@ -28965,13 +29306,13 @@ var PalatialClient = class {
       if (source === "files") {
         for (const file2 of files) await addFile("files", file2.path, "any");
         if (video_path) await addFile("video", video_path, "video");
-        const declared = files.filter((file2) => file2.purpose).map((file2) => ({ name: path7.basename(file2.path), purpose: file2.purpose }));
+        const declared = files.filter((file2) => file2.purpose).map((file2) => ({ name: path8.basename(file2.path), purpose: file2.purpose }));
         if (declared.length) body.append("inputs", JSON.stringify(declared));
       }
     }
     const requestId = randomUUID6();
-    const requestReceipt = path7.join(this.receiptDir, `${requestId}.json`);
-    await mkdir5(this.receiptDir, { recursive: true, mode: 448 });
+    const requestReceipt = path8.join(this.receiptDir, `${requestId}.json`);
+    await mkdir6(this.receiptDir, { recursive: true, mode: 448 });
     const intent = { request_id: requestId, name: p.name, source, engine: p.engine, api_origin: this.base.origin, submitted_at: (/* @__PURE__ */ new Date()).toISOString(), status: "submission_outcome_unknown" };
     await writeFile4(requestReceipt, JSON.stringify(intent, null, 2) + "\n", { flag: "wx", mode: 384 });
     let result;
@@ -29143,9 +29484,9 @@ var PalatialClient = class {
   }
   async download(assetId, outputDir, { allowFailedExport = false } = {}) {
     assetIdSchema.parse(assetId);
-    const directory = path7.resolve(outputDir);
-    const destination = path7.join(directory, `${assetId}-export.zip`);
-    const receiptPath = path7.join(directory, `${assetId}-receipt.json`);
+    const directory = path8.resolve(outputDir);
+    const destination = path8.join(directory, `${assetId}-export.zip`);
+    const receiptPath = path8.join(directory, `${assetId}-receipt.json`);
     try {
       const receipt2 = JSON.parse(await readFile2(receiptPath, "utf8"));
       if (receipt2.asset_id === assetId && receipt2.file === destination && receipt2.source_status === "READY") {
@@ -29168,8 +29509,8 @@ var PalatialClient = class {
     if (current.status === "PROCESSING_FAILED" && !allowFailedExport) throw new Error("Asset processing failed. A partial or unvalidated export may exist. Ask the user first, then retry with allow_failed_export=true.");
     const existingExport = Boolean(current.details?.export?.key);
     if (current.status !== "READY" && current.status !== "PROCESSING_FAILED" && !existingExport) throw new Error(`Asset is ${current.status}; ${current.billing_guidance?.message || "wait until processing completes before exporting."}`);
-    await mkdir5(directory, { recursive: true });
-    const file2 = await open5(destination, "wx", 384);
+    await mkdir6(directory, { recursive: true });
+    const file2 = await open6(destination, "wx", 384);
     let complete = false;
     try {
       let response = await this.request(`assets/${assetId}/media/export`, { raw: true });
@@ -29185,7 +29526,7 @@ var PalatialClient = class {
       if (!response.ok || !response.body) throw new Error(`Export download failed (HTTP ${response.status}).`);
       const mime = response.headers.get("content-type") || "";
       if (/json|text\/html/i.test(mime)) throw new Error("Export endpoint returned a document instead of an archive.");
-      const hash3 = createHash4("sha256");
+      const hash3 = createHash5("sha256");
       let bytes = 0;
       let signature = Buffer.alloc(0);
       for await (const chunk of response.body) {
@@ -29205,7 +29546,7 @@ var PalatialClient = class {
       throw errorWithContext(error61, " No automatic export retry was made. Export itself does not consume tokens." + (current.status === "PROCESSING_FAILED" ? " Any available export may be partial or unvalidated. Reprocessing uses per-stage completion billing and requires confirmation." : ""), this.apiKey);
     } finally {
       await file2.close();
-      if (!complete) await unlink4(destination).catch(() => {
+      if (!complete) await unlink5(destination).catch(() => {
       });
     }
   }
@@ -29585,8 +29926,8 @@ function getErrorMap2() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path12, errorMaps, issueData } = params;
-  const fullPath = [...path12, ...issueData.path || []];
+  const { data, path: path13, errorMaps, issueData } = params;
+  const fullPath = [...path13, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -29701,11 +30042,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path12, key) {
+  constructor(parent, value, path13, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path12;
+    this._path = path13;
     this._key = key;
   }
   get path() {
@@ -32332,12 +32673,12 @@ var ZodSet2 = class _ZodSet extends ZodType2 {
     const valueType = this._def.valueType;
     function finalizeSet(elements2) {
       const parsedSet = /* @__PURE__ */ new Set();
-      for (const element of elements2) {
-        if (element.status === "aborted")
+      for (const element2 of elements2) {
+        if (element2.status === "aborted")
           return INVALID2;
-        if (element.status === "dirty")
+        if (element2.status === "dirty")
           status.dirty();
-        parsedSet.add(element.value);
+        parsedSet.add(element2.value);
       }
       return { status: status.value, value: parsedSet };
     }
@@ -33256,11 +33597,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path12) {
-  if (path12.length === 0) {
+function getDotPath(path13) {
+  if (path13.length === 0) {
     return "object root";
   }
-  return path12.reduce((acc, seg, index) => {
+  return path13.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -36224,20 +36565,20 @@ var Protocol = class {
     this._taskMessageQueue = _options?.taskMessageQueue;
     if (this._taskStore) {
       this.setRequestHandler(GetTaskRequestSchema, async (request, extra) => {
-        const task = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
-        if (!task) {
+        const task2 = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
+        if (!task2) {
           throw new McpError(ErrorCode.InvalidParams, "Failed to retrieve task: Task not found");
         }
         return {
-          ...task
+          ...task2
         };
       });
       this.setRequestHandler(GetTaskPayloadRequestSchema, async (request, extra) => {
         const handleTaskResult = async () => {
-          const taskId = request.params.taskId;
+          const taskId2 = request.params.taskId;
           if (this._taskMessageQueue) {
             let queuedMessage;
-            while (queuedMessage = await this._taskMessageQueue.dequeue(taskId, extra.sessionId)) {
+            while (queuedMessage = await this._taskMessageQueue.dequeue(taskId2, extra.sessionId)) {
               if (queuedMessage.type === "response" || queuedMessage.type === "error") {
                 const message = queuedMessage.message;
                 const requestId = message.id;
@@ -36260,23 +36601,23 @@ var Protocol = class {
               await this._transport?.send(queuedMessage.message, { relatedRequestId: extra.requestId });
             }
           }
-          const task = await this._taskStore.getTask(taskId, extra.sessionId);
-          if (!task) {
-            throw new McpError(ErrorCode.InvalidParams, `Task not found: ${taskId}`);
+          const task2 = await this._taskStore.getTask(taskId2, extra.sessionId);
+          if (!task2) {
+            throw new McpError(ErrorCode.InvalidParams, `Task not found: ${taskId2}`);
           }
-          if (!isTerminal(task.status)) {
-            await this._waitForTaskUpdate(taskId, extra.signal);
+          if (!isTerminal(task2.status)) {
+            await this._waitForTaskUpdate(taskId2, extra.signal);
             return await handleTaskResult();
           }
-          if (isTerminal(task.status)) {
-            const result = await this._taskStore.getTaskResult(taskId, extra.sessionId);
-            this._clearTaskQueue(taskId);
+          if (isTerminal(task2.status)) {
+            const result = await this._taskStore.getTaskResult(taskId2, extra.sessionId);
+            this._clearTaskQueue(taskId2);
             return {
               ...result,
               _meta: {
                 ...result._meta,
                 [RELATED_TASK_META_KEY]: {
-                  taskId
+                  taskId: taskId2
                 }
               }
             };
@@ -36299,12 +36640,12 @@ var Protocol = class {
       });
       this.setRequestHandler(CancelTaskRequestSchema, async (request, extra) => {
         try {
-          const task = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
-          if (!task) {
+          const task2 = await this._taskStore.getTask(request.params.taskId, extra.sessionId);
+          if (!task2) {
             throw new McpError(ErrorCode.InvalidParams, `Task not found: ${request.params.taskId}`);
           }
-          if (isTerminal(task.status)) {
-            throw new McpError(ErrorCode.InvalidParams, `Cannot cancel task in terminal status: ${task.status}`);
+          if (isTerminal(task2.status)) {
+            throw new McpError(ErrorCode.InvalidParams, `Cannot cancel task in terminal status: ${task2.status}`);
           }
           await this._taskStore.updateTaskStatus(request.params.taskId, "cancelled", "Client cancelled task execution.", extra.sessionId);
           this._clearTaskQueue(request.params.taskId);
@@ -36592,10 +36933,10 @@ var Protocol = class {
     if (isJSONRPCResultResponse(response) && response.result && typeof response.result === "object") {
       const result = response.result;
       if (result.task && typeof result.task === "object") {
-        const task = result.task;
-        if (typeof task.taskId === "string") {
+        const task2 = result.task;
+        if (typeof task2.taskId === "string") {
           isTaskResponse = true;
-          this._taskProgressTokens.set(task.taskId, messageId);
+          this._taskProgressTokens.set(task2.taskId, messageId);
         }
       }
     }
@@ -36646,8 +36987,8 @@ var Protocol = class {
    * @experimental Use `client.experimental.tasks.requestStream()` to access this method.
    */
   async *requestStream(request, resultSchema, options) {
-    const { task } = options ?? {};
-    if (!task) {
+    const { task: task2 } = options ?? {};
+    if (!task2) {
       try {
         const result = await this.request(request, resultSchema, options);
         yield { type: "result", result };
@@ -36659,41 +37000,41 @@ var Protocol = class {
       }
       return;
     }
-    let taskId;
+    let taskId2;
     try {
       const createResult = await this.request(request, CreateTaskResultSchema, options);
       if (createResult.task) {
-        taskId = createResult.task.taskId;
+        taskId2 = createResult.task.taskId;
         yield { type: "taskCreated", task: createResult.task };
       } else {
         throw new McpError(ErrorCode.InternalError, "Task creation did not return a task");
       }
       while (true) {
-        const task2 = await this.getTask({ taskId }, options);
-        yield { type: "taskStatus", task: task2 };
-        if (isTerminal(task2.status)) {
-          if (task2.status === "completed") {
-            const result = await this.getTaskResult({ taskId }, resultSchema, options);
+        const task3 = await this.getTask({ taskId: taskId2 }, options);
+        yield { type: "taskStatus", task: task3 };
+        if (isTerminal(task3.status)) {
+          if (task3.status === "completed") {
+            const result = await this.getTaskResult({ taskId: taskId2 }, resultSchema, options);
             yield { type: "result", result };
-          } else if (task2.status === "failed") {
+          } else if (task3.status === "failed") {
             yield {
               type: "error",
-              error: new McpError(ErrorCode.InternalError, `Task ${taskId} failed`)
+              error: new McpError(ErrorCode.InternalError, `Task ${taskId2} failed`)
             };
-          } else if (task2.status === "cancelled") {
+          } else if (task3.status === "cancelled") {
             yield {
               type: "error",
-              error: new McpError(ErrorCode.InternalError, `Task ${taskId} was cancelled`)
+              error: new McpError(ErrorCode.InternalError, `Task ${taskId2} was cancelled`)
             };
           }
           return;
         }
-        if (task2.status === "input_required") {
-          const result = await this.getTaskResult({ taskId }, resultSchema, options);
+        if (task3.status === "input_required") {
+          const result = await this.getTaskResult({ taskId: taskId2 }, resultSchema, options);
           yield { type: "result", result };
           return;
         }
-        const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
+        const pollInterval = task3.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
         await new Promise((resolve) => setTimeout(resolve, pollInterval));
         options?.signal?.throwIfAborted();
       }
@@ -36710,7 +37051,7 @@ var Protocol = class {
    * Do not use this method to emit notifications! Use notification() instead.
    */
   request(request, resultSchema, options) {
-    const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
+    const { relatedRequestId, resumptionToken, onresumptiontoken, task: task2, relatedTask } = options ?? {};
     return new Promise((resolve, reject) => {
       const earlyReject = (error61) => {
         reject(error61);
@@ -36722,7 +37063,7 @@ var Protocol = class {
       if (this._options?.enforceStrictCapabilities === true) {
         try {
           this.assertCapabilityForMethod(request.method);
-          if (task) {
+          if (task2) {
             this.assertTaskCapability(request.method);
           }
         } catch (e) {
@@ -36747,10 +37088,10 @@ var Protocol = class {
           }
         };
       }
-      if (task) {
+      if (task2) {
         jsonrpcRequest.params = {
           ...jsonrpcRequest.params,
-          task
+          task: task2
         };
       }
       if (relatedTask) {
@@ -36987,11 +37328,11 @@ var Protocol = class {
    * Cleans up the progress handler associated with a task.
    * This should be called when a task reaches a terminal status.
    */
-  _cleanupTaskProgressHandler(taskId) {
-    const progressToken = this._taskProgressTokens.get(taskId);
+  _cleanupTaskProgressHandler(taskId2) {
+    const progressToken = this._taskProgressTokens.get(taskId2);
     if (progressToken !== void 0) {
       this._progressHandlers.delete(progressToken);
-      this._taskProgressTokens.delete(taskId);
+      this._taskProgressTokens.delete(taskId2);
     }
   }
   /**
@@ -37005,21 +37346,21 @@ var Protocol = class {
    * the error appropriately (e.g., by failing the task, logging, etc.). The Protocol layer
    * simply propagates the error.
    */
-  async _enqueueTaskMessage(taskId, message, sessionId) {
+  async _enqueueTaskMessage(taskId2, message, sessionId) {
     if (!this._taskStore || !this._taskMessageQueue) {
       throw new Error("Cannot enqueue task message: taskStore and taskMessageQueue are not configured");
     }
     const maxQueueSize = this._options?.maxTaskQueueSize;
-    await this._taskMessageQueue.enqueue(taskId, message, sessionId, maxQueueSize);
+    await this._taskMessageQueue.enqueue(taskId2, message, sessionId, maxQueueSize);
   }
   /**
    * Clears the message queue for a task and rejects any pending request resolvers.
    * @param taskId The task ID whose queue should be cleared
    * @param sessionId Optional session ID for binding the operation to a specific session
    */
-  async _clearTaskQueue(taskId, sessionId) {
+  async _clearTaskQueue(taskId2, sessionId) {
     if (this._taskMessageQueue) {
-      const messages = await this._taskMessageQueue.dequeueAll(taskId, sessionId);
+      const messages = await this._taskMessageQueue.dequeueAll(taskId2, sessionId);
       for (const message of messages) {
         if (message.type === "request" && isJSONRPCRequest(message.message)) {
           const requestId = message.message.id;
@@ -37028,7 +37369,7 @@ var Protocol = class {
             resolver(new McpError(ErrorCode.InternalError, "Task cancelled or completed"));
             this._requestResolvers.delete(requestId);
           } else {
-            this._onerror(new Error(`Resolver missing for request ${requestId} during task ${taskId} cleanup`));
+            this._onerror(new Error(`Resolver missing for request ${requestId} during task ${taskId2} cleanup`));
           }
         }
       }
@@ -37041,12 +37382,12 @@ var Protocol = class {
    * @param signal Abort signal to cancel the wait
    * @returns Promise that resolves when an update occurs or rejects if aborted
    */
-  async _waitForTaskUpdate(taskId, signal) {
+  async _waitForTaskUpdate(taskId2, signal) {
     let interval = this._options?.defaultTaskPollInterval ?? 1e3;
     try {
-      const task = await this._taskStore?.getTask(taskId);
-      if (task?.pollInterval) {
-        interval = task.pollInterval;
+      const task2 = await this._taskStore?.getTask(taskId2);
+      if (task2?.pollInterval) {
+        interval = task2.pollInterval;
       }
     } catch {
     }
@@ -37077,40 +37418,40 @@ var Protocol = class {
           params: request.params
         }, sessionId);
       },
-      getTask: async (taskId) => {
-        const task = await taskStore.getTask(taskId, sessionId);
-        if (!task) {
+      getTask: async (taskId2) => {
+        const task2 = await taskStore.getTask(taskId2, sessionId);
+        if (!task2) {
           throw new McpError(ErrorCode.InvalidParams, "Failed to retrieve task: Task not found");
         }
-        return task;
+        return task2;
       },
-      storeTaskResult: async (taskId, status, result) => {
-        await taskStore.storeTaskResult(taskId, status, result, sessionId);
-        const task = await taskStore.getTask(taskId, sessionId);
-        if (task) {
+      storeTaskResult: async (taskId2, status, result) => {
+        await taskStore.storeTaskResult(taskId2, status, result, sessionId);
+        const task2 = await taskStore.getTask(taskId2, sessionId);
+        if (task2) {
           const notification = TaskStatusNotificationSchema.parse({
             method: "notifications/tasks/status",
-            params: task
+            params: task2
           });
           await this.notification(notification);
-          if (isTerminal(task.status)) {
-            this._cleanupTaskProgressHandler(taskId);
+          if (isTerminal(task2.status)) {
+            this._cleanupTaskProgressHandler(taskId2);
           }
         }
       },
-      getTaskResult: (taskId) => {
-        return taskStore.getTaskResult(taskId, sessionId);
+      getTaskResult: (taskId2) => {
+        return taskStore.getTaskResult(taskId2, sessionId);
       },
-      updateTaskStatus: async (taskId, status, statusMessage) => {
-        const task = await taskStore.getTask(taskId, sessionId);
-        if (!task) {
-          throw new McpError(ErrorCode.InvalidParams, `Task "${taskId}" not found - it may have been cleaned up`);
+      updateTaskStatus: async (taskId2, status, statusMessage) => {
+        const task2 = await taskStore.getTask(taskId2, sessionId);
+        if (!task2) {
+          throw new McpError(ErrorCode.InvalidParams, `Task "${taskId2}" not found - it may have been cleaned up`);
         }
-        if (isTerminal(task.status)) {
-          throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId}" from terminal status "${task.status}" to "${status}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
+        if (isTerminal(task2.status)) {
+          throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId2}" from terminal status "${task2.status}" to "${status}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
         }
-        await taskStore.updateTaskStatus(taskId, status, statusMessage, sessionId);
-        const updatedTask = await taskStore.getTask(taskId, sessionId);
+        await taskStore.updateTaskStatus(taskId2, status, statusMessage, sessionId);
+        const updatedTask = await taskStore.getTask(taskId2, sessionId);
         if (updatedTask) {
           const notification = TaskStatusNotificationSchema.parse({
             method: "notifications/tasks/status",
@@ -37118,7 +37459,7 @@ var Protocol = class {
           });
           await this.notification(notification);
           if (isTerminal(updatedTask.status)) {
-            this._cleanupTaskProgressHandler(taskId);
+            this._cleanupTaskProgressHandler(taskId2);
           }
         }
       },
@@ -37388,8 +37729,8 @@ var ExperimentalServerTasks = class {
    *
    * @experimental
    */
-  async getTask(taskId, options) {
-    return this._server.getTask({ taskId }, options);
+  async getTask(taskId2, options) {
+    return this._server.getTask({ taskId: taskId2 }, options);
   }
   /**
    * Retrieves the result of a completed task.
@@ -37401,8 +37742,8 @@ var ExperimentalServerTasks = class {
    *
    * @experimental
    */
-  async getTaskResult(taskId, resultSchema, options) {
-    return this._server.getTaskResult({ taskId }, resultSchema, options);
+  async getTaskResult(taskId2, resultSchema, options) {
+    return this._server.getTaskResult({ taskId: taskId2 }, resultSchema, options);
   }
   /**
    * Lists tasks with optional pagination.
@@ -37424,8 +37765,8 @@ var ExperimentalServerTasks = class {
    *
    * @experimental
    */
-  async cancelTask(taskId, options) {
-    return this._server.cancelTask({ taskId }, options);
+  async cancelTask(taskId2, options) {
+    return this._server.cancelTask({ taskId: taskId2 }, options);
   }
 };
 
@@ -38142,18 +38483,18 @@ var McpServer = class {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await Promise.resolve(handler.createTask(taskExtra))
     );
-    const taskId = createTaskResult.task.taskId;
-    let task = createTaskResult.task;
-    const pollInterval = task.pollInterval ?? 5e3;
-    while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
+    const taskId2 = createTaskResult.task.taskId;
+    let task2 = createTaskResult.task;
+    const pollInterval = task2.pollInterval ?? 5e3;
+    while (task2.status !== "completed" && task2.status !== "failed" && task2.status !== "cancelled") {
       await new Promise((resolve) => setTimeout(resolve, pollInterval));
-      const updatedTask = await extra.taskStore.getTask(taskId);
+      const updatedTask = await extra.taskStore.getTask(taskId2);
       if (!updatedTask) {
-        throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
+        throw new McpError(ErrorCode.InternalError, `Task ${taskId2} not found during polling`);
       }
-      task = updatedTask;
+      task2 = updatedTask;
     }
-    return await extra.taskStore.getTaskResult(taskId);
+    return await extra.taskStore.getTaskResult(taskId2);
   }
   setCompletionRequestHandler() {
     if (this._completionHandlerInitialized) {
@@ -38822,14 +39163,14 @@ var StdioServerTransport = class {
 };
 
 // src/version.js
-var VERSION = true ? "0.1.26" : JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+var VERSION = true ? "0.1.27" : JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 // src/mcp.js
 var dropUndefined = (value) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== void 0));
 function createServer({ clientFactory } = {}) {
   const client = clientFactory || (async () => new PalatialClient({ baseUrl: DEFAULT_API_URL, ...dropUndefined(await getConnection()), hostTimeoutMs: process.env.PALATIAL_HOST_TIMEOUT_MS }));
   const server = new McpServer({ name: "palatial", version: VERSION }, {
-    instructions: "Use palatial_check_connection to confirm that Palatial is connected; it is free, reads only the workspace name and starts nothing. Use palatial_agent for Palatial asset intent: creation, configuration, modification, recovery, status and downloads. The native server Agent reads existing project data and always executes unattended, including supported route, preference, reference and dimension choices. Unrelated tasks are refused. Submit message and optional request_id; omitting request_id creates a new request on every call, while identical explicit IDs and inputs replay the same work. Choose and keep a request_id before submitting; after AGENT_TURN_OUTCOME_UNKNOWN or a lost result, call again with that request_id and identical inputs, never without it. Poll the returned id with turn_id alone using the same tool. Never invent answers, confirmations, execution policies, token ceilings or a client-side planner. Preserve request identity after uncertainty; do not resubmit generation to poll. Native permissions, validation, billing, idempotency, cancellation and credit pauses remain authoritative. A credit pause needs a top-up and continues on the same asset. Product Research makes a best attempt on identity, candidates, dimensions and references and records uncertain decisions with evidence in assumptions; uncertainty alone never requires caller answers. Only essential missing sources that research/defaults cannot replace, unsupported scope and hard owning-service refusals block. Responses preserve statusUrl, actual assetStatus, native billing, assumptions and the compact statusView when the API returns it. Use statusView.state, stage, message, nextAction, retryable, timing, billing and artifacts as the customer-facing status contract. When present, follow statusView.actions for recovery, sourceImage and export. In reprocess, STEP is a single step, CHECK_SOURCE requires source verification and MODEL_EDIT needs whole-model feedback. Never offer an omitted stage or repeat an unchanged 409 request. A handled action is not finished generation or proof of simulation validation. A null stage means the selected pipeline has no owned current stage. Diffusion and Parametric Low expose validation-playback because validation uses the existing Mad Max validation route. Parametric Medium and Mad Max expose the six procedural authoring stages. A generic token estimate is not a quote; quoteTokens is populated only for a signed quote. insufficient_tokens/insufficient_credits pauses automation; admission rechecks each minute and native billing resumes the same asset after sufficient top-up. An admitted action is not finished generation or proof of simulation validation. Three direct asset lifecycle tools call their public routes without the Agent: palatial_archive_asset, palatial_unarchive_asset and palatial_retry_export. Use them only when the user asks for that exact action, and report a refusal code such as PLAN_ARCHIVE_NOT_INCLUDED as returned. Scene generation (workspace-enabled beta) uses five tools: palatial_create_scene, palatial_get_scene, palatial_message_scene, palatial_stop_scene and palatial_download_scene. Read next_message from palatial_get_scene before messaging: a message to a running scene is relayed to its director, a waiting question takes it as the answer, and continuing a settled scene starts new paid work and needs confirm_spend=true, which only the user can authorize."
+    instructions: "Use palatial_check_connection to confirm that Palatial is connected; it is free, reads only the workspace name and starts nothing. Use palatial_agent for Palatial asset intent: creation, configuration, modification, recovery, status and downloads. The native server Agent reads existing project data and always executes unattended, including supported route, preference, reference and dimension choices. Unrelated tasks are refused. Submit message and optional request_id; omitting request_id creates a new request on every call, while identical explicit IDs and inputs replay the same work. Choose and keep a request_id before submitting; after AGENT_TURN_OUTCOME_UNKNOWN or a lost result, call again with that request_id and identical inputs, never without it. Poll the returned id with turn_id alone using the same tool. Never invent answers, confirmations, execution policies, token ceilings or a client-side planner. Preserve request identity after uncertainty; do not resubmit generation to poll. Native permissions, validation, billing, idempotency, cancellation and credit pauses remain authoritative. A credit pause needs a top-up and continues on the same asset. Product Research makes a best attempt on identity, candidates, dimensions and references and records uncertain decisions with evidence in assumptions; uncertainty alone never requires caller answers. Only essential missing sources that research/defaults cannot replace, unsupported scope and hard owning-service refusals block. Responses preserve statusUrl, actual assetStatus, native billing, assumptions and the compact statusView when the API returns it. Use statusView.state, stage, message, nextAction, retryable, timing, billing and artifacts as the customer-facing status contract. When present, follow statusView.actions for recovery, sourceImage and export. In reprocess, STEP is a single step, CHECK_SOURCE requires source verification and MODEL_EDIT needs whole-model feedback. Never offer an omitted stage or repeat an unchanged 409 request. A handled action is not finished generation or proof of simulation validation. A null stage means the selected pipeline has no owned current stage. Diffusion and Parametric Low expose validation-playback because validation uses the existing Mad Max validation route. Parametric Medium and Mad Max expose the six procedural authoring stages. A generic token estimate is not a quote; quoteTokens is populated only for a signed quote. insufficient_tokens/insufficient_credits pauses automation; admission rechecks each minute and native billing resumes the same asset after sufficient top-up. An admitted action is not finished generation or proof of simulation validation. Three direct asset lifecycle tools call their public routes without the Agent: palatial_archive_asset, palatial_unarchive_asset and palatial_retry_export. Use them only when the user asks for that exact action, and report a refusal code such as PLAN_ARCHIVE_NOT_INCLUDED as returned. Scene generation (workspace-enabled beta) uses five tools: palatial_create_scene, palatial_get_scene, palatial_message_scene, palatial_stop_scene and palatial_download_scene. Read next_message from palatial_get_scene before messaging: a message to a running scene is relayed to its director, a waiting question takes it as the answer, and continuing a settled scene starts new paid work and needs confirm_spend=true, which only the user can authorize. Robot simulation replays a robot recording (DROID folder or MCAP) in an existing scene, with five tools: palatial_get_simulation without task_id lists usable scenes; palatial_create_simulation uploads the recording and returns a plan, starting nothing; palatial_start_simulation runs it; palatial_stop_simulation; palatial_download_simulation. Before starting, show the user the plan (scene, replays, estimated minutes, spending cap) and wait for an explicit yes; a request to run a simulation is not that yes. completed means the run ended: report tracking (did the robot follow the recording) and goal separately. An API key made before simulations existed answers API_KEY_ACTION_DENIED: the user creates a new key in Palatial workspace settings and signs in again."
   });
   const run = async (action) => {
     try {
@@ -38917,6 +39258,31 @@ function createServer({ clientFactory } = {}) {
     inputSchema: downloadSceneSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, (input2) => run(async () => (await client()).downloadScene(input2)));
+  server.registerTool("palatial_create_simulation", {
+    description: 'Create or change a robot simulation draft: upload a local robot recording, choose an existing scene and get the plan. Free, and starts nothing. Replays a recording in a scene that was built from it; it cannot build scenes or make up a recording. First call palatial_get_simulation without task_id to choose scene_id and scene_version. Use one request_id for the whole simulation: calling again with it resumes uploads, applies changed inputs and leaves an unchanged plan as it is. status "uploading" or "preparing" means call again with exactly the same input. Then follow next_action: provide_inputs means fix what missing_inputs lists (each has a reason; field "scene" means this scene cannot replay this recording, so choose another); start means the plan is ready. Then show the user the scene, inputs.replays, plan.estimate and inputs.spend_cap_usd, and ask before palatial_start_simulation.',
+    inputSchema: createSimulationSchema,
+    annotations: { title: "Prepare a robot simulation", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+  }, (input2) => run(async () => (await client()).createSimulation(input2, { waitMs: 4e4 })));
+  server.registerTool("palatial_get_simulation", {
+    description: "Read a robot simulation, or list what is available. With task_id: status, progress, plan, missing_inputs, error with its reason, next_action and, once completed, result. completed only means the run ended. result counts three separate things: finished replays, tracking (did the robot follow the recording: passed, failed, not_measured) and goal (reached, not_reached, no_goal, not_measured). Never report a completed run as a success when tracking failed or the goal was not reached. While next_action is wait, read again every 15 to 30 seconds; a run takes about ten minutes and can wait behind others. status unknown means keep reading, never start a replacement. Without task_id: usable scenes, unusable_scenes with the reason, robots, limits and recent simulations; available false with starting true means the service is waking up, so ask again shortly. Read-only and free.",
+    inputSchema: getSimulationSchema,
+    annotations: { title: "Read robot simulations and scenes", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+  }, (input2) => run(async () => (await client()).getSimulation(input2)));
+  server.registerTool("palatial_start_simulation", {
+    description: "Start the exact simulation plan the user approved. Uses compute up to its spending cap. Only call this after you showed the user the plan from palatial_create_simulation and they said yes to it; the original request is not that approval. Pass the revision and plan_digest of that plan and confirm_spend=true. Repeating the same call returns the same run and never starts a second. SIMULATION_PLAN_CHANGED means the plan is different now: read it and ask again. SIMULATION_WORKSPACE_BUSY means active_task_id is still running: one simulation runs per workspace, so wait for it or ask the user whether to stop it. A refused start leaves the draft with the reason in error.",
+    inputSchema: startSimulationSchema,
+    annotations: { title: "Start a robot simulation", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+  }, (input2) => run(async () => (await client()).startSimulation(input2)));
+  server.registerTool("palatial_stop_simulation", {
+    description: "Stop a running robot simulation, or cancel a draft, when the user asks for it. It cannot be resumed; a new simulation needs a new request_id. Repeating it is safe. stop.confirmed false means the run has not acknowledged yet: read it again.",
+    inputSchema: stopSimulationSchema,
+    annotations: { title: "Stop a robot simulation", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }
+  }, (input2) => run(async () => (await client()).stopSimulation(input2)));
+  server.registerTool("palatial_download_simulation", {
+    description: "Download the results ZIP of a completed robot simulation to output_dir and return each replay with run, tracking, goal and its measurements against their limits. Free. Checks the size and SHA-256, keeps existing files and does not download an identical file again. SIMULATION_RESULTS_UNAVAILABLE means the run has not delivered results.",
+    inputSchema: downloadSimulationSchema,
+    annotations: { title: "Download robot simulation results", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+  }, (input2) => run(async () => (await client()).downloadSimulation(input2)));
   return server;
 }
 async function serveStdio() {
@@ -38927,9 +39293,9 @@ async function serveStdio() {
 
 // src/update.js
 import { homedir as homedir3, tmpdir } from "node:os";
-import path8 from "node:path";
-import { mkdir as mkdir6, mkdtemp, readFile as readFile3, writeFile as writeFile5, rename as rename3, rm, access } from "node:fs/promises";
-import { createHash as createHash5, randomUUID as randomUUID7 } from "node:crypto";
+import path9 from "node:path";
+import { mkdir as mkdir7, mkdtemp, readFile as readFile3, writeFile as writeFile5, rename as rename3, rm, access } from "node:fs/promises";
+import { createHash as createHash6, randomUUID as randomUUID7 } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 var ROOT = "https://github.com/PalatialSim/palatial-agent-tools";
@@ -38943,7 +39309,7 @@ function isNewer(latest, current) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return false;
 }
-var defaultCache = () => path8.join(process.env.XDG_CACHE_HOME || path8.join(homedir3(), ".cache"), "palatial-agent", "update.json");
+var defaultCache = () => path9.join(process.env.XDG_CACHE_HOME || path9.join(homedir3(), ".cache"), "palatial-agent", "update.json");
 async function checkForUpdate({ force = false, fetchImpl = fetch, cacheFile = defaultCache(), current = VERSION, now = Date.now(), disabled = process.env.PALATIAL_UPDATE_CHECK === "0" } = {}) {
   if (disabled) return { available: null, current, status: "disabled" };
   const present = (latest2) => ({ current, latest: latest2, available: isNewer(latest2, current), status: "checked", update_command: "palatial-agent update --apply", restart_required: isNewer(latest2, current) });
@@ -38970,7 +39336,7 @@ async function checkForUpdate({ force = false, fetchImpl = fetch, cacheFile = de
   }
   const temporary = `${cacheFile}.${randomUUID7()}.tmp`;
   try {
-    await mkdir6(path8.dirname(cacheFile), { recursive: true, mode: 448 });
+    await mkdir7(path9.dirname(cacheFile), { recursive: true, mode: 448 });
     await writeFile5(temporary, JSON.stringify({ checked_at: now, latest }), { flag: "wx", mode: 384 });
     await rename3(temporary, cacheFile);
   } catch {
@@ -38994,8 +39360,8 @@ async function download(url2, maxBytes, fetchImpl) {
   return Buffer.concat(chunks);
 }
 async function installPackage(file2) {
-  const nodeDir = path8.dirname(process.execPath);
-  const candidates = [path8.join(nodeDir, "node_modules/npm/bin/npm-cli.js"), path8.join(nodeDir, "../lib/node_modules/npm/bin/npm-cli.js")];
+  const nodeDir = path9.dirname(process.execPath);
+  const candidates = [path9.join(nodeDir, "node_modules/npm/bin/npm-cli.js"), path9.join(nodeDir, "../lib/node_modules/npm/bin/npm-cli.js")];
   for (const cli of candidates) {
     try {
       await access(cli);
@@ -39015,11 +39381,11 @@ async function applyUpdate({ latest, current = VERSION, fetchImpl = fetch, insta
   const line = sums.trim().split(/\r?\n/).find((entry) => entry.match(/^[a-f0-9]{64}  /) && entry.slice(66) === name);
   if (!line) throw new Error("Release checksum is missing or malformed.");
   const bytes = await download(`${base}${name}`, 32 * 1024 * 1024, fetchImpl);
-  const checksum = createHash5("sha256").update(bytes).digest("hex");
+  const checksum = createHash6("sha256").update(bytes).digest("hex");
   if (checksum !== line.slice(0, 64)) throw new Error("Release checksum mismatch; nothing was installed.");
-  const directory = await mkdtemp(path8.join(tmpdir(), "palatial-update-"));
+  const directory = await mkdtemp(path9.join(tmpdir(), "palatial-update-"));
   try {
-    const file2 = path8.join(directory, name);
+    const file2 = path9.join(directory, name);
     await writeFile5(file2, bytes, { flag: "wx", mode: 384 });
     await installer(file2);
   } finally {
@@ -39031,9 +39397,9 @@ async function applyUpdate({ latest, current = VERSION, fetchImpl = fetch, insta
 // src/guide.js
 import { isDeepStrictEqual } from "node:util";
 import { homedir as homedir4 } from "node:os";
-import path9 from "node:path";
-import { createHash as createHash6, randomUUID as randomUUID8 } from "node:crypto";
-import { lstat as lstat4, mkdir as mkdir7, mkdtemp as mkdtemp2, readFile as readFile4, readdir, rename as rename4, rm as rm2, writeFile as writeFile6 } from "node:fs/promises";
+import path10 from "node:path";
+import { createHash as createHash7, randomUUID as randomUUID8 } from "node:crypto";
+import { lstat as lstat5, mkdir as mkdir8, mkdtemp as mkdtemp2, readFile as readFile4, readdir as readdir2, rename as rename4, rm as rm2, writeFile as writeFile6 } from "node:fs/promises";
 
 // src/shipped-skill-files.js
 var SHIPPED_FILES = {
@@ -39189,6 +39555,7 @@ var GUIDE_TOPICS = [
   { topic: "parameters", file: "references/parameters.md", title: "Create request parameters", description: "Every create parameter, its default, the sources that accept it, and the rules that reject a request." },
   { topic: "recipes", file: "references/recipes.md", title: "Worked requests", description: "Automatic selection, free dryRun and idempotent submission, plus explicit text, image, multiview, parametric and CAD requests." },
   { topic: "scenes", file: "references/scenes.md", title: "Scene generation", description: "Create, read, message, stop and download scenes through the public API." },
+  { topic: "simulations", file: "references/simulations.md", title: "Robot simulations", description: "Replay a robot recording in an existing scene: prepare, approve, start, follow, stop and download." },
   { topic: "troubleshooting", file: "references/troubleshooting.md", title: "When something goes wrong", description: "Failed, canceled, and paused jobs, partial exports, variant versus reprocess, and auth errors." }
 ];
 var FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
@@ -39207,13 +39574,13 @@ async function readGuide(topic = "overview") {
   return { topic: entry.topic, title: entry.title, text, other_topics: GUIDE_TOPICS.filter((item) => item.topic !== entry.topic).map((item) => ({ topic: item.topic, description: item.description })) };
 }
 function claudeSkillDirectory(env = process.env) {
-  return path9.join(env.CLAUDE_CONFIG_DIR || path9.join(homedir4(), ".claude"), "skills", SKILL_NAME);
+  return path10.join(env.CLAUDE_CONFIG_DIR || path10.join(homedir4(), ".claude"), "skills", SKILL_NAME);
 }
-var sha256 = (value) => createHash6("sha256").update(value).digest("hex");
+var sha256 = (value) => createHash7("sha256").update(value).digest("hex");
 async function listInstalledFiles(directory, relative = "") {
   const found = [];
-  const current = relative ? path9.join(directory, ...relative.split("/")) : directory;
-  for (const entry of await readdir(current, { withFileTypes: true })) {
+  const current = relative ? path10.join(directory, ...relative.split("/")) : directory;
+  for (const entry of await readdir2(current, { withFileTypes: true })) {
     const name = relative ? `${relative}/${entry.name}` : entry.name;
     if (entry.isSymbolicLink()) throw new Error(`Managed path is a symlink: ${name}.`);
     if (entry.isDirectory()) found.push(...await listInstalledFiles(directory, name));
@@ -39223,9 +39590,9 @@ async function listInstalledFiles(directory, relative = "") {
   return found;
 }
 function safeManagedPath(directory, file2) {
-  if (typeof file2 !== "string" || path9.isAbsolute(file2) || file2.split(/[\\/]/).includes("..")) throw new Error("Ownership marker contains an invalid managed path.");
-  const destination = path9.resolve(directory, file2);
-  if (!destination.startsWith(`${path9.resolve(directory)}${path9.sep}`)) throw new Error("Ownership marker contains an invalid managed path.");
+  if (typeof file2 !== "string" || path10.isAbsolute(file2) || file2.split(/[\\/]/).includes("..")) throw new Error("Ownership marker contains an invalid managed path.");
+  const destination = path10.resolve(directory, file2);
+  if (!destination.startsWith(`${path10.resolve(directory)}${path10.sep}`)) throw new Error("Ownership marker contains an invalid managed path.");
   return destination;
 }
 async function isShippedCopy(directory) {
@@ -39233,14 +39600,14 @@ async function isShippedCopy(directory) {
   if (!files.includes("SKILL.md")) return false;
   for (const file2 of files) {
     const shipped = Object.hasOwn(SHIPPED_FILES, file2) ? SHIPPED_FILES[file2] : [];
-    if (!shipped.includes(sha256(await readFile4(path9.join(directory, file2))))) return false;
+    if (!shipped.includes(sha256(await readFile4(path10.join(directory, file2))))) return false;
   }
   return true;
 }
 async function inspectOwnedSkill(directory) {
   let directoryInfo;
   try {
-    directoryInfo = await lstat4(directory);
+    directoryInfo = await lstat5(directory);
   } catch (error61) {
     if (error61.code === "ENOENT") return { exists: false };
     throw error61;
@@ -39248,9 +39615,9 @@ async function inspectOwnedSkill(directory) {
   if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) return { exists: true, owned: false, reason: "The skill path is not a regular directory." };
   let marker;
   try {
-    const markerInfo = await lstat4(path9.join(directory, OWNER_FILE));
+    const markerInfo = await lstat5(path10.join(directory, OWNER_FILE));
     if (markerInfo.isSymbolicLink() || !markerInfo.isFile()) throw new Error("invalid marker");
-    marker = JSON.parse(await readFile4(path9.join(directory, OWNER_FILE), "utf8"));
+    marker = JSON.parse(await readFile4(path10.join(directory, OWNER_FILE), "utf8"));
   } catch (error61) {
     if (error61.code === "ENOENT" && await isShippedCopy(directory).catch(() => false)) return { exists: true, owned: true };
     return { exists: true, owned: false, reason: "The existing directory has no valid Palatial ownership marker." };
@@ -39275,7 +39642,7 @@ async function inspectOwnedSkill(directory) {
     }
     let info;
     try {
-      info = await lstat4(destination);
+      info = await lstat5(destination);
     } catch {
       return { exists: true, owned: false, reason: `Managed file is missing: ${file2}.` };
     }
@@ -39293,23 +39660,23 @@ async function installInspectedSkill(directory, inspection, dryRun = false) {
   if (inspection.exists && !inspection.owned) return { installed: false, action: "skipped", path: directory, reason: `${inspection.reason} Remove or rename it, then rerun setup.` };
   const action = inspection.exists ? "refreshed" : "created";
   if (dryRun) return { installed: false, action: `would be ${action}`, path: directory, files };
-  const parent = path9.dirname(directory);
-  await mkdir7(parent, { recursive: true });
-  const parentInfo = await lstat4(parent);
+  const parent = path10.dirname(directory);
+  await mkdir8(parent, { recursive: true });
+  const parentInfo = await lstat5(parent);
   if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) throw new Error("Claude skill parent must be a regular directory, not a symlink.");
-  const staging = await mkdtemp2(path9.join(parent, ".palatial-stage-"));
-  const backup = path9.join(parent, `.palatial-backup-${randomUUID8()}`);
+  const staging = await mkdtemp2(path10.join(parent, ".palatial-stage-"));
+  const backup = path10.join(parent, `.palatial-backup-${randomUUID8()}`);
   let backedUp = false;
   try {
     const hashes = {};
     for (const file2 of files) {
       const content = await readFile4(new URL(file2, SKILL_ROOT));
       hashes[file2] = sha256(content);
-      const destination = path9.join(staging, file2);
-      await mkdir7(path9.dirname(destination), { recursive: true });
+      const destination = path10.join(staging, file2);
+      await mkdir8(path10.dirname(destination), { recursive: true });
       await writeFile6(destination, content, { flag: "wx", mode: 384 });
     }
-    await writeFile6(path9.join(staging, OWNER_FILE), JSON.stringify({ owner: OWNER, schema_version: 1, version: VERSION, files: hashes }, null, 2) + "\n", { flag: "wx", mode: 384 });
+    await writeFile6(path10.join(staging, OWNER_FILE), JSON.stringify({ owner: OWNER, schema_version: 1, version: VERSION, files: hashes }, null, 2) + "\n", { flag: "wx", mode: 384 });
     if (inspection.exists) {
       await rename4(directory, backup);
       backedUp = true;
@@ -39361,7 +39728,7 @@ async function refreshClaudeSkill({ env = process.env, version: version2 = VERSI
 var import_cross_spawn = __toESM(require_cross_spawn(), 1);
 import { spawnSync } from "node:child_process";
 import fs, { lstatSync, realpathSync, statSync } from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 var defaultFileExists = (candidate) => {
   try {
     return fs.statSync(candidate).isFile();
@@ -39370,10 +39737,10 @@ var defaultFileExists = (candidate) => {
   }
 };
 var defaultRealPath = (candidate) => fs.realpathSync.native(candidate);
-var sameOrInside = (candidate, root) => {
-  if (!candidate || !root) return false;
-  const relative = path10.relative(root, candidate);
-  return relative === "" || !relative.startsWith("..") && !path10.isAbsolute(relative);
+var sameOrInside = (candidate, root2) => {
+  if (!candidate || !root2) return false;
+  const relative = path11.relative(root2, candidate);
+  return relative === "" || !relative.startsWith("..") && !path11.isAbsolute(relative);
 };
 function resolveWindowsExecutable(command, {
   pathEnv = process.env.PATH || "",
@@ -39386,7 +39753,7 @@ function resolveWindowsExecutable(command, {
   try {
     cwdReal = realPath(cwd);
   } catch {
-    cwdReal = path10.resolve(cwd);
+    cwdReal = path11.resolve(cwd);
   }
   const names = /* @__PURE__ */ new Set();
   for (const extension of pathExt.split(";")) {
@@ -39395,18 +39762,18 @@ function resolveWindowsExecutable(command, {
   }
   for (const entry of pathEnv.split(";")) {
     const directory = entry.trim();
-    if (!directory || !path10.isAbsolute(directory)) continue;
-    const resolvedDirectory = path10.resolve(directory);
+    if (!directory || !path11.isAbsolute(directory)) continue;
+    const resolvedDirectory = path11.resolve(directory);
     let directoryReal = resolvedDirectory;
     try {
       directoryReal = realPath(resolvedDirectory);
     } catch {
       directoryReal = resolvedDirectory;
     }
-    if (path10.relative(cwdReal, directoryReal) === "") continue;
+    if (path11.relative(cwdReal, directoryReal) === "") continue;
     if (sameOrInside(directoryReal, cwdReal) && !sameOrInside(resolvedDirectory, cwd)) continue;
     for (const name of names) {
-      const candidate = path10.join(resolvedDirectory, name);
+      const candidate = path11.join(resolvedDirectory, name);
       if (!fileExists(candidate)) continue;
       let resolved = candidate;
       try {
@@ -39414,7 +39781,7 @@ function resolveWindowsExecutable(command, {
       } catch {
         continue;
       }
-      if (path10.relative(cwdReal, path10.dirname(resolved)) === "") continue;
+      if (path11.relative(cwdReal, path11.dirname(resolved)) === "") continue;
       if (sameOrInside(resolved, cwdReal) && !sameOrInside(candidate, cwd)) continue;
       return resolved;
     }
@@ -39424,8 +39791,8 @@ function resolveWindowsExecutable(command, {
 function windowsSetupInvocation(command, args) {
   if (/\.(?:com|exe)$/i.test(command)) return { command, args, options: {} };
   const systemRoot = process.env.SystemRoot;
-  if (!systemRoot || !path10.isAbsolute(systemRoot)) throw new Error("The Windows command processor is unavailable.");
-  const shell = path10.join(systemRoot, "System32", "cmd.exe");
+  if (!systemRoot || !path11.isAbsolute(systemRoot)) throw new Error("The Windows command processor is unavailable.");
+  const shell = path11.join(systemRoot, "System32", "cmd.exe");
   if (!defaultFileExists(shell)) throw new Error("The Windows command processor is unavailable.");
   const parsed = import_cross_spawn.default._parse(command, args, {});
   return { command: shell, args: parsed.args, options: parsed.options };
@@ -39433,13 +39800,13 @@ function windowsSetupInvocation(command, args) {
 function inside(child, parent) {
   const left = process.platform === "win32" ? child.toLowerCase() : child;
   const right = process.platform === "win32" ? parent.toLowerCase() : parent;
-  if (right === path10.parse(right).root) return left === right;
-  const root = right.endsWith(path10.sep) ? right : right + path10.sep;
-  return left === right || left.startsWith(root);
+  if (right === path11.parse(right).root) return left === right;
+  const root2 = right.endsWith(path11.sep) ? right : right + path11.sep;
+  return left === right || left.startsWith(root2);
 }
 function resolveSetupCommand(name, { env = process.env, cwd = process.cwd(), platform = process.platform } = {}) {
   const pathKey = platform === "win32" ? Object.keys(env).find((key) => key.toLowerCase() === "path") : "PATH";
-  const entries = (env[pathKey] || "").split(path10.delimiter);
+  const entries = (env[pathKey] || "").split(path11.delimiter);
   const cwdReal = realpathSync.native(cwd);
   const names = [];
   const add = (candidate) => {
@@ -39450,7 +39817,7 @@ function resolveSetupCommand(name, { env = process.env, cwd = process.cwd(), pla
     for (const ext of (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";")) if (ext) add(name + ext);
   }
   for (const entry of entries) {
-    if (!entry || !path10.isAbsolute(entry)) continue;
+    if (!entry || !path11.isAbsolute(entry)) continue;
     let dirReal;
     try {
       dirReal = realpathSync.native(entry);
@@ -39459,7 +39826,7 @@ function resolveSetupCommand(name, { env = process.env, cwd = process.cwd(), pla
     }
     if (inside(dirReal, cwdReal)) continue;
     for (const candidateName of names) {
-      const candidate = path10.join(entry, candidateName);
+      const candidate = path11.join(entry, candidateName);
       let real;
       try {
         const info = lstatSync(candidate);
@@ -39541,16 +39908,16 @@ async function runSetup({ client, executable, dryRun = false, runner = spawnSync
 }
 
 // src/docs.js
-import { createHash as createHash7, randomUUID as randomUUID9 } from "node:crypto";
+import { createHash as createHash8, randomUUID as randomUUID9 } from "node:crypto";
 import { homedir as homedir5 } from "node:os";
-import path11 from "node:path";
-import { mkdir as mkdir8, readFile as readFile5, rename as rename5, rm as rm3, writeFile as writeFile7 } from "node:fs/promises";
+import path12 from "node:path";
+import { mkdir as mkdir9, readFile as readFile5, rename as rename5, rm as rm3, writeFile as writeFile7 } from "node:fs/promises";
 var DOCS_ORIGIN = "https://docs.palatial.cloud";
 var API_DOCS_URL = `${DOCS_ORIGIN}/integrations/api/`;
 var MAX_PAGES = 64;
 var MAX_BYTES = 4 * 1024 * 1024;
-var hash2 = (text) => createHash7("sha256").update(text).digest("hex");
-var cachePath = () => path11.join(process.env.PALATIAL_STATE_DIR || path11.join(process.env.XDG_STATE_HOME || path11.join(homedir5(), ".local", "state"), "palatial-agent"), "docs-snapshot.json");
+var hash2 = (text) => createHash8("sha256").update(text).digest("hex");
+var cachePath = () => path12.join(process.env.PALATIAL_STATE_DIR || path12.join(process.env.XDG_STATE_HOME || path12.join(homedir5(), ".local", "state"), "palatial-agent"), "docs-snapshot.json");
 function decode3(text) {
   return text.replace(/&#(x[\da-f]+|\d+);/gi, (_, value) => {
     const n = value[0].toLowerCase() === "x" ? parseInt(value.slice(1), 16) : Number(value);
@@ -39651,7 +40018,7 @@ async function checkDocs({ fetchImpl = fetch, cacheFile = cachePath(), now = Dat
   const report = { ...base, status: !previous ? "baseline_created" : changes.length ? "changed" : "unchanged", changed: previous ? changes.length > 0 : null, previous_checked_at: previous?.checked_at || null, page_count: pages.length, changed_pages: changes, snapshot_file: cacheFile, action: changes.length ? "Read the changed pages at docs.palatial.cloud before using affected options. Report any mismatch with the installed tool schema; a docs change does not update client code automatically." : "Use the live API documentation for current request rules." };
   const temporary = `${cacheFile}.${randomUUID9()}.tmp`;
   try {
-    await mkdir8(path11.dirname(cacheFile), { recursive: true, mode: 448 });
+    await mkdir9(path12.dirname(cacheFile), { recursive: true, mode: 448 });
     await writeFile7(temporary, JSON.stringify({ schema_version: 1, checked_at: base.checked_at, pages }), { flag: "wx", mode: 384 });
     await rename5(temporary, cacheFile);
   } catch {

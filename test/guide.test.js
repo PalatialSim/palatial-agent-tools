@@ -56,7 +56,7 @@ test('guidance and client messages name only tools the MCP server registers', as
   assert.ok(registered.includes('palatial_agent'));
   const texts = [
     ...await Promise.all(GUIDE_TOPICS.map(async ({ file }) => [file, await guideFile(file)])),
-    ...await Promise.all(['client.js', 'setup.js', 'auth.js', 'guide.js', 'scenes.js', 'auto-create.js', 'mcp.js'].map(async file => [file, await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')]))
+    ...await Promise.all(['client.js', 'setup.js', 'auth.js', 'guide.js', 'scenes.js', 'simulations.js', 'auto-create.js', 'mcp.js'].map(async file => [file, await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')]))
   ];
   for (const [file, text] of texts) {
     const unknown = [...new Set(text.match(/\bpalatial_[a-z_]+/g) || [])].filter(name => !registered.includes(name));
@@ -237,7 +237,7 @@ test('a shipped copy without an ownership marker is replaced, and one edited lin
   // Releases are packed with LF endings; a Windows checkout of the fixtures is not.
   const shipped = async name => (await readFile(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   const old = await shipped('shipped-troubleshooting.md');
-  for (const file of ['SKILL.md', 'references/parameters.md', 'references/recipes.md', 'references/scenes.md']) await rm(path.join(directory, file));
+  for (const file of ['SKILL.md', 'references/parameters.md', 'references/recipes.md', 'references/scenes.md', 'references/simulations.md']) await rm(path.join(directory, file));
   await writeFile(path.join(directory, 'SKILL.md'), await shipped('shipped-skill.md'));
   await writeFile(path.join(directory, 'references', 'troubleshooting.md'), old);
   await rm(marker);
@@ -304,7 +304,7 @@ test('the CLI prints the guidance as readable Markdown, with no key and no API c
 test('an unusable guide topic fails loudly and names the topics that exist', () => {
   const result = cli('guide', '--topic', 'everything');
   assert.equal(result.status, 1);
-  assert.match(JSON.parse(result.stderr).error, /overview, parameters, recipes, scenes, troubleshooting/);
+  assert.match(JSON.parse(result.stderr).error, /overview, parameters, recipes, scenes, simulations, troubleshooting/);
 });
 
 test('help lists the guide command and every topic it accepts', () => {
