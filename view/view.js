@@ -1,12 +1,12 @@
 import { App } from '@modelcontextprotocol/ext-apps/app-with-deps';
 import { loadModel } from './load.js';
 import { loadLibrary } from './library.js';
+import { describe, follow } from './follow.js';
 
 const element = id => document.getElementById(id);
 const stage = element('stage');
 let viewer;
 let viewerUrl;
-let latest = 0;
 let loading;
 
 function say(text, { failed = false } = {}) {
@@ -18,6 +18,7 @@ function say(text, { failed = false } = {}) {
 function close() {
   viewer?.dispose();
   viewer = undefined;
+  note('');
   element('reset').hidden = true;
 }
 
@@ -31,9 +32,8 @@ function fail(message) {
   element('status').append(document.createElement('br'), viewerUrl);
 }
 
-app.ontoolcancelled = () => { latest++; loading?.abort(); say('The preview was stopped.', { failed: true }); };
+app.ontoolcancelled = () => { loading?.abort(); close(); say('The preview was stopped.', { failed: true }); };
 app.ontoolresult = async result => {
-  const turn = ++latest;
   loading?.abort();
   const { signal } = loading = new AbortController();
   const info = result.structuredContent;
@@ -45,38 +45,84 @@ app.ontoolresult = async result => {
   element('name').textContent = info.name;
   viewerUrl = info.viewer_url;
   element('open').hidden = !(viewerUrl && app.getHostCapabilities()?.openLinks);
-  say('Loading the model…');
+  // The model of an earlier result is not this one's.
+  close();
+  say(info.live ? describe(info) : 'Loading the model…');
+  const call = async (name, args) => {
+    signal.throwIfAborted();
+    const answer = await app.callServerTool({ name, arguments: { asset_id: info.asset_id, ...args } });
+    if (answer.isError) throw new Error(answer.content?.[0]?.text || 'The model could not be read.');
+    return answer.structuredContent;
+  };
   try {
-    const [library, { bytes, upAxis }] = await Promise.all([
-      loadLibrary(viewerUrl),
-      loadModel(async (offset, length) => {
-        signal.throwIfAborted();
-        const part = await app.callServerTool({ name: 'palatial_preview_part', arguments: { asset_id: info.asset_id, offset, length } });
-        if (part.isError) throw new Error(part.content?.[0]?.text || 'The model could not be read.');
-        return part.structuredContent;
-      }, { onProgress: share => { if (!signal.aborted) say(`Loading the model… ${Math.round(share * 100)}%`); } })
-    ]);
-    if (turn !== latest) return;
-    if (!viewer) {
-      const created = await library.createViewer(stage).catch(cause => { throw new Error('This window cannot show 3D graphics.', { cause }); });
-      if (turn !== latest) return created.dispose();
-      viewer = created;
-      stage.querySelector('canvas')?.setAttribute('aria-label', '3D model. Drag or use the arrow keys to rotate it, and plus or minus to zoom.');
-    }
-    await viewer.show({ bytes: bytes.buffer, upAxis }, { signal });
-    if (turn !== latest) return;
-    element('reset').hidden = false;
-    say('');
+    const last = await follow({ ...info }, {
+      signal,
+      read: () => call('palatial_preview_status'),
+      show: status => showModel(status, call, signal),
+      report: (status, shown) => {
+        if (shown) { say(''); note(status.live ? describe(status) : ''); }
+        else if (!status.model) say(`${describe(status)}\n\nThe model appears here once its colors are ready.`);
+      },
+      wait: pause(signal)
+    });
+    if (!last) return;
+    if (last.state === 'FAILED' || last.state === 'CANCELED') {
+      if (last.shown) note(last.message); else fail(last.message);
+    } else if (!last.shown) fail('This asset has no model to show.');
   } catch (error) {
-    if (turn !== latest) return;
+    if (signal.aborted) return;
+    if (error.shown && viewer) return note('Live updates stopped. Ask to show the asset again.');
     // The rest of the model is no longer needed.
     loading.abort();
     fail(`The model could not be shown here. ${error.message}`);
   }
 };
+
+function note(text) {
+  element('note').textContent = text;
+  element('note').hidden = !text;
+}
+
+async function showModel(status, call, signal) {
+  const progress = share => {
+    if (signal.aborted) return;
+    const text = `Loading the model… ${Math.round(share * 100)}%`;
+    if (viewer) note(text); else say(text);
+  };
+  const [library, { bytes, upAxis }] = await Promise.all([
+    loadLibrary(viewerUrl).catch(error => { throw Object.assign(error, { final: true }); }),
+    loadModel((offset, length) => call('palatial_preview_part', { model: status.model, offset, length }), { onProgress: progress })
+  ]);
+  signal.throwIfAborted();
+  if (!viewer) {
+    const created = await library.createViewer(stage).catch(cause => { throw Object.assign(new Error('This window cannot show 3D graphics.', { cause }), { final: true }); });
+    if (signal.aborted) return created.dispose();
+    viewer = created;
+    stage.querySelector('canvas')?.setAttribute('aria-label', '3D model. Drag or use the arrow keys to rotate it, and plus or minus to zoom.');
+  }
+  await viewer.show({ bytes: bytes.buffer, upAxis }, { signal });
+  element('reset').hidden = false;
+}
+
+// Waits, and keeps waiting while the page is out of sight.
+const pause = signal => ms => new Promise(done => {
+  const finish = () => {
+    if (document.hidden && !signal.aborted) return;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', wake);
+    signal.removeEventListener('abort', finish);
+    done();
+  };
+  let due = false;
+  const wake = () => { if (due) finish(); };
+  const timer = setTimeout(() => { due = true; finish(); }, ms);
+  document.addEventListener('visibilitychange', wake);
+  signal.addEventListener('abort', finish);
+});
+
 const fit = context => { document.body.dataset.full = String(context?.displayMode === 'fullscreen'); };
 app.onhostcontextchanged = context => fit({ ...app.getHostContext(), ...context });
-app.onteardown = async () => { latest++; loading?.abort(); close(); return {}; };
+app.onteardown = async () => { loading?.abort(); close(); return {}; };
 
 element('reset').addEventListener('click', () => viewer?.resetView());
 element('open').addEventListener('click', () => app.openLink({ url: viewerUrl }).catch(() => {}));
@@ -86,6 +132,10 @@ stage.addEventListener('keydown', event => {
   event.preventDefault();
   viewer.turn(...KEYS[event.key]);
 });
-stage.addEventListener('webglcontextlost', () => { if (viewer) fail('The 3D view was closed to free memory. Ask to show the asset again.'); }, true);
+stage.addEventListener('webglcontextlost', () => {
+  if (!viewer) return;
+  loading?.abort();
+  fail('The 3D view was closed to free memory. Ask to show the asset again.');
+}, true);
 
 app.connect().then(() => fit(app.getHostContext()), error => say(`The preview could not start. ${error.message}`, { failed: true }));

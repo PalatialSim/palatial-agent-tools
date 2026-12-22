@@ -15,10 +15,31 @@ const KEEP_MS = 10 * 60 * 1000;
 const KEEP_MODELS = 4;
 const KEEP_BYTES = 300 * 1024 ** 2;
 
+const LIVE = new Set(['SUBMITTED', 'QUEUED', 'RUNNING', 'PAUSED']);
+
+// Every build writes its files under new names, so the path tells one model from the next. Signed links differ on every read.
+const keyOf = link => createHash('sha256').update(new URL(link).pathname).digest('hex').slice(0, 16);
+
+// What a build is doing, and which model it has so far: none, then the colored one, then possibly one with joints.
+async function readStatus(client, assetId) {
+  const { statusView: view } = await client.request(`assets/${assetId}/status`);
+  if (!view) return {};
+  const { state, message } = view;
+  const mesh = view.artifacts?.mesh;
+  const live = LIVE.has(state) || (state === 'COMPLETE' && mesh === 'PENDING');
+  const [run, model] = await Promise.all([
+    // Stage names only add detail, so the status stands without them.
+    live ? client.request(`assets/${assetId}/pipeline-runs/current`).then(answer => answer?.run, () => undefined) : undefined,
+    mesh === 'AVAILABLE' ? client.request(`assets/${assetId}/media/mesh`).then(answer => keyOf(answer.downloadUrl)) : undefined
+  ]);
+  const stages = (run?.stages ?? []).filter(stage => typeof stage?.label === 'string').map(({ label, status }) => ({ label, status }));
+  return { state, message, live, ...(stages.length ? { stages } : {}), ...(model ? { model } : {}) };
+}
+
 // Starts the download and answers once its size and format are known, so a large model does not hold the
 // tool call. read() waits for the bytes it is asked for.
 async function openModel(client, assetId, maxBytes, stallMs) {
-  const [asset, mesh] = await Promise.all([client.request(`assets/${assetId}`), client.request(`assets/${assetId}/media/mesh`)]);
+  const mesh = await client.request(`assets/${assetId}/media/mesh`);
   const url = new URL(mesh?.downloadUrl);
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('The model download requires a credential-free HTTPS URL.');
   const abort = new AbortController();
@@ -86,7 +107,7 @@ async function openModel(client, assetId, maxBytes, stallMs) {
   if (bytes.subarray(0, 4).toString('latin1') !== 'glTF') { abort.abort(); throw new Error('This model is not in a format the preview can show.'); }
   const { upAxis } = mesh.coordinateSystem ?? {};
   return {
-    name: typeof asset?.name === 'string' && asset.name.trim() ? asset.name.trim().slice(0, 200) : 'Palatial asset',
+    key: keyOf(mesh.downloadUrl),
     total,
     finished,
     read: async (offset, length) => { const end = Math.min(offset + length, total); await until(end); return bytes.subarray(offset, end); },
@@ -102,17 +123,19 @@ export function registerPreview(server, client, run, { maxBytes = MAX_MODEL_BYTE
   // A page reads its parts right after the tool shows it, so the last few models stay in memory for a while.
   // A page that is reopened later, or after a restart, makes its model load again.
   const kept = new Map();
-  const model = async assetId => {
+  // `wanted` is the model a page is loading. One kept from before a rebuild is replaced.
+  const model = async (assetId, wanted) => {
     const c = await client();
     const id = [c.base.href, c.apiKey, assetId].join(' ');
     const now = Date.now();
     for (const [key, item] of kept) if (item.until <= now) kept.delete(key);
     let entry = kept.get(id);
-    if (!entry) {
-      entry = { until: now + KEEP_MS, size: 0 };
+    if (!entry || (wanted && wanted !== entry.wanted && wanted !== entry.key)) {
+      entry = { until: now + KEEP_MS, size: 0, wanted };
       const forget = () => { if (kept.get(id) === entry) kept.delete(id); };
       entry.value = openModel(c, assetId, maxBytes, stallMs).then(value => {
         entry.size = value.total;
+        entry.key = value.key;
         trim();
         // A download that breaks off later is started again by the next read.
         value.finished.catch(forget);
@@ -143,29 +166,40 @@ export function registerPreview(server, client, run, { maxBytes = MAX_MODEL_BYTE
     return { contents: [{ uri: PREVIEW_URI, mimeType: PREVIEW_MIME, text: view, _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [site] } } } }] };
   });
   server.registerTool('palatial_preview_asset', {
-    description: 'Show the finished 3D model of an existing Palatial asset in the conversation, where the user can rotate and zoom it. Free and read-only. Use it when the user asks to see, show or look at an asset, or to show a result once it is READY. It shows the model only: it does not run a simulation, move joints or edit. Returns name and viewer_url; clients that cannot display it show the text, so give the user viewer_url there. An asset that is still being generated has no model yet; scenes are not supported.',
+    description: 'Show the 3D model of an existing Palatial asset in the conversation, where the user can rotate and zoom it. Free and read-only. Use it when the user asks to see, show or look at an asset, and once after a build has started: while an asset is being built, the preview follows its progress by itself and shows the model as soon as its colors are ready, so one call is enough. It shows the model only: it does not run a simulation, move joints or edit. Returns name and viewer_url; clients that cannot display it show the text, so give the user viewer_url there. live is true while the asset is still being built. Scenes are not supported.',
     inputSchema: z.object({ asset_id: assetId }).strict(),
     annotations: { title: 'Show an asset in 3D', ...annotations },
     _meta: { ui: { resourceUri: PREVIEW_URI, visibility: ['model'] } }
   }, ({ asset_id }) => run(async () => {
     const viewer_url = await viewerUrl(asset_id);
     try {
-      const { name, total } = await model(asset_id);
-      return { asset_id, name, model_bytes: total, viewer_url };
+      const c = await client();
+      // Without a status the model itself says whether it can be shown.
+      const [asset, status] = await Promise.all([c.request(`assets/${asset_id}`), readStatus(c, asset_id).catch(() => ({}))]);
+      const name = typeof asset?.name === 'string' && asset.name.trim() ? asset.name.trim().slice(0, 200) : 'Palatial asset';
+      if (status.live && !status.model) return { asset_id, name, viewer_url, ...status };
+      const { key, total } = await model(asset_id, status.model);
+      return { asset_id, name, viewer_url, model_bytes: total, ...status, model: key };
     } catch (error) {
       // A page the key cannot read is no help.
       if (error instanceof Error && !error.toJSON && ![401, 403].includes(error.status)) error.message += ` The asset's page is ${viewer_url}`;
       throw error;
     }
   }));
+  server.registerTool('palatial_preview_status', {
+    description: 'Used only by the 3D preview page to follow a build. Do not call it; use palatial_preview_asset to show an asset.',
+    inputSchema: z.object({ asset_id: assetId }).strict(),
+    annotations: { title: 'Follow the build', ...annotations },
+    _meta: { ui: { resourceUri: PREVIEW_URI, visibility: ['app'] } }
+  }, ({ asset_id }) => run(async () => readStatus(await client(), asset_id)));
   server.registerTool('palatial_preview_part', {
     description: 'Used only by the 3D preview page to load its model. Do not call it; use palatial_preview_asset to show an asset.',
-    inputSchema: z.object({ asset_id: assetId, offset: z.number().int().min(0), length: z.number().int().min(1).max(MAX_PART_BYTES) }).strict(),
+    inputSchema: z.object({ asset_id: assetId, model: z.string().regex(/^[0-9a-f]{16}$/).optional(), offset: z.number().int().min(0), length: z.number().int().min(1).max(MAX_PART_BYTES) }).strict(),
     annotations: { title: 'Load the 3D preview', ...annotations },
     _meta: { ui: { resourceUri: PREVIEW_URI, visibility: ['app'] } }
-  }, async ({ asset_id, offset, length }) => {
+  }, async ({ asset_id, model: wanted, offset, length }) => {
     const result = await run(async () => {
-      const { about, read } = await model(asset_id);
+      const { about, read } = await model(asset_id, wanted);
       return { ...about, data: (await read(offset, length)).toString('base64') };
     });
     // The bytes travel once, not again as text.

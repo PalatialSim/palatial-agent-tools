@@ -8,6 +8,7 @@ import { createServer } from '../src/mcp.js';
 import { registerPreview } from '../src/preview.js';
 import { loadModel } from '../view/load.js';
 import { loadLibrary } from '../view/library.js';
+import { MAX_PAUSE_MS, POLL_MS, describe, follow } from '../view/follow.js';
 
 const ASSET = 'abcdef0123456789abcdef01';
 const STORAGE = 'https://storage.example.com/model.glb?signature=private';
@@ -56,7 +57,9 @@ test('showing an asset returns its name and page, and never the key or the stora
   const api = palatial({ mesh: { coordinateSystem: { upAxis: 'z', frontAxis: '-y' } } });
   const client = await connect(t, createServer({ clientFactory: async () => api.client }));
   const shown = await show(client);
-  assert.deepEqual(shown.structuredContent, { asset_id: ASSET, name: 'Oak stool', model_bytes: 2000, viewer_url: `https://dashboard.palatial.cloud/viewer/${ASSET}` });
+  const { model, ...rest } = shown.structuredContent;
+  assert.match(model, /^[0-9a-f]{16}$/);
+  assert.deepEqual(rest, { asset_id: ASSET, name: 'Oak stool', model_bytes: 2000, viewer_url: `https://dashboard.palatial.cloud/viewer/${ASSET}` });
   const read = await part(client, 1990, 100);
   assert.equal(read.structuredContent.total, 2000);
   assert.equal(read.structuredContent.up_axis, 'z');
@@ -189,11 +192,11 @@ test('the page loads the viewer from the site of the asset, and refuses one it d
     await assert.rejects(loadLibrary(viewerUrl, { load, waitMs: 20 }), /did not load in this window/);
 });
 
-test('a page can call only the tool that reads its model', async t => {
+test('a page can call only the tools that read its model and its build', async t => {
   const client = await connect(t, createServer({ clientFactory: async () => palatial().client }));
   const { tools } = await client.listTools();
   assert.ok(tools.length > 10);
-  for (const { name, _meta } of tools) assert.deepEqual(_meta?.ui?.visibility, [name === 'palatial_preview_part' ? 'app' : 'model'], name);
+  for (const { name, _meta } of tools) assert.deepEqual(_meta?.ui?.visibility, [['palatial_preview_part', 'palatial_preview_status'].includes(name) ? 'app' : 'model'], name);
 });
 
 test('the page may load scripts only from the site the server is connected to', async t => {
@@ -205,4 +208,120 @@ test('the page may load scripts only from the site the server is connected to', 
   const dev = new PalatialClient({ apiKey: 'fixture-key', baseUrl: 'https://dashboard.dev.palatial.cloud/api/v1/external/' });
   assert.deepEqual(await page(async () => dev), { connectDomains: [], resourceDomains: ['https://dashboard.dev.palatial.cloud'] });
   assert.deepEqual(await page(async () => { throw new Error('Not signed in'); }), { connectDomains: [], resourceDomains: ['https://dashboard.palatial.cloud'] });
+});
+
+// A build seen through the API: `now` holds what the API answers at the moment.
+function building(now) {
+  const requests = [];
+  const client = new PalatialClient({ apiKey: 'fixture-key', fetchImpl: async input => {
+    const url = new URL(input);
+    requests.push(url.pathname);
+    if (url.hostname === 'storage.example.com') return stored(now.file ?? glb(2000));
+    if (url.pathname.endsWith('/media/mesh')) return now.mesh ? json({ downloadUrl: `https://storage.example.com/${now.mesh}?signature=${requests.length}` }) : json({ message: 'pending' }, 409);
+    if (url.pathname.endsWith('/status')) return json({ status: 'PROCESSING', statusView: { state: now.state, message: now.message ?? 'Processing', artifacts: { mesh: now.mesh ? 'AVAILABLE' : 'PENDING' } } });
+    if (url.pathname.endsWith('/pipeline-runs/current')) return now.stages ? json({ run: { stages: now.stages } }) : json({ message: 'none' }, 404);
+    return json({ id: ASSET, name: 'Oak stool' });
+  } });
+  return { client, requests };
+}
+const status = client => client.callTool({ name: 'palatial_preview_status', arguments: { asset_id: ASSET } });
+
+test('a build without a model yet opens with its progress and downloads nothing', async t => {
+  const now = { state: 'RUNNING', stages: [{ label: 'Shape generation', status: 'completed', artifacts: [{ downloadUrl: '/private' }] }, { label: 'Texture', status: 'running' }] };
+  const api = building(now);
+  const client = await connect(t, createServer({ clientFactory: async () => api.client }));
+  const shown = await show(client);
+  assert.deepEqual(shown.structuredContent, {
+    asset_id: ASSET, name: 'Oak stool', viewer_url: `https://dashboard.palatial.cloud/viewer/${ASSET}`, state: 'RUNNING', message: 'Processing', live: true,
+    stages: [{ label: 'Shape generation', status: 'completed' }, { label: 'Texture', status: 'running' }]
+  });
+  assert.equal(api.requests.some(path => path.endsWith('/media/mesh')), false);
+});
+
+test('a status names the same model across reads, a new one when it changes, and never its link', async t => {
+  const now = { state: 'RUNNING', mesh: 'texture.glb' };
+  const client = await connect(t, createServer({ clientFactory: async () => building(now).client }));
+  const first = (await status(client)).structuredContent;
+  assert.equal(first.live, true);
+  assert.equal((await status(client)).structuredContent.model, first.model);
+  Object.assign(now, { state: 'COMPLETE', mesh: 'jointed.glb' });
+  const last = (await status(client)).structuredContent;
+  assert.equal(last.live, false);
+  assert.notEqual(last.model, first.model);
+  assert.doesNotMatch(JSON.stringify([first, last]), /storage|signature|fixture-key/);
+});
+
+test('a page that asks for a newer model gets its bytes, not those kept from the one before', async t => {
+  const now = { state: 'RUNNING', mesh: 'texture.glb', file: glb(2000, 1) };
+  const api = building(now);
+  const client = await connect(t, createServer({ clientFactory: async () => api.client }));
+  const read = async model => (await client.callTool({ name: 'palatial_preview_part', arguments: { asset_id: ASSET, model, offset: 0, length: 5 } })).structuredContent.data;
+  const before = await read((await show(client)).structuredContent.model);
+  Object.assign(now, { mesh: 'jointed.glb', file: glb(2000, 2) });
+  const { model } = (await status(client)).structuredContent;
+  assert.notEqual(await read(model), before);
+  await read(model);
+  assert.equal(api.requests.filter(path => path === '/jointed.glb').length, 1);
+});
+
+// Plays a list of statuses to the page. An error in the list is a read that fails.
+async function played(first, answers, show = async () => {}) {
+  const abort = new AbortController();
+  const [reports, waits, models] = [[], [], []];
+  const outcome = await follow(first, {
+    signal: abort.signal,
+    read: async () => { const next = answers.shift(); if (next === 'stop') abort.abort(); if (next instanceof Error) throw next; return next; },
+    show: async item => { await show(item); models.push(item.model); },
+    report: (item, shown) => reports.push([item.state, shown]),
+    wait: async ms => { waits.push(ms); }
+  }).catch(error => error);
+  return { outcome, reports, waits, models, left: answers.length };
+}
+const run = (state, model) => ({ state, live: state === 'RUNNING', ...(model ? { model } : {}) });
+
+test('the page follows a build to its end and shows each model once', async () => {
+  const seen = await played(run('RUNNING'), [run('RUNNING'), run('RUNNING', 'colored'), run('RUNNING', 'colored'), run('COMPLETE', 'jointed')]);
+  assert.deepEqual(seen.models, ['colored', 'jointed']);
+  assert.equal(seen.outcome.state, 'COMPLETE');
+  // The first answer may be an old one from a reopened conversation, so it is checked without a wait.
+  assert.deepEqual(seen.waits, [POLL_MS, POLL_MS, POLL_MS]);
+});
+
+test('the page stops asking once a build fails, and for a finished asset never asks', async () => {
+  const failed = await played(run('RUNNING'), [run('FAILED'), run('RUNNING')]);
+  assert.equal(failed.outcome.state, 'FAILED');
+  assert.equal(failed.left, 1);
+  const finished = await played(run('COMPLETE', 'a'), [run('RUNNING')]);
+  assert.deepEqual([finished.models, finished.left, finished.waits.length], [['a'], 1, 0]);
+});
+
+test('failed reads wait longer each time and end, and one good read starts over', async () => {
+  const down = () => new Error('offline');
+  const lost = await played(run('RUNNING', 'a'), Array.from({ length: 20 }, down));
+  assert.equal(lost.outcome.message, 'offline');
+  assert.equal(lost.outcome.shown, true);
+  assert.equal(lost.left, 12);
+  assert.equal(Math.max(...lost.waits), MAX_PAUSE_MS);
+  const back = await played(run('RUNNING'), [down(), down(), run('RUNNING'), run('COMPLETE', 'a')]);
+  assert.deepEqual(back.waits, [2 * POLL_MS, 4 * POLL_MS, POLL_MS]);
+});
+
+test('a page that was closed or shows another asset reports nothing more', async () => {
+  const seen = await played(run('RUNNING'), [run('RUNNING'), 'stop', run('COMPLETE', 'a')]);
+  assert.equal(seen.outcome, undefined);
+  assert.equal(seen.reports.length, 2);
+  assert.equal(seen.left, 1);
+});
+
+test('a window that cannot draw is reported at once instead of retried', async () => {
+  const seen = await played(run('RUNNING', 'a'), [run('RUNNING', 'a')], async () => { throw Object.assign(new Error('no 3D'), { final: true }); });
+  assert.equal(seen.outcome.message, 'no 3D');
+  assert.equal(seen.waits.length, 0);
+});
+
+test('progress is told in stage names, or in the words of the API without them', () => {
+  const stages = [{ label: 'Shape generation', status: 'completed' }, { label: 'Parts generation', status: 'skipped' }, { label: 'Texture', status: 'running' }, { label: 'Physics', status: 'pending' }];
+  assert.equal(describe({ state: 'RUNNING', message: 'Processing texture', stages }), 'Building: Texture (1 of 3 stages done)');
+  assert.equal(describe({ state: 'QUEUED', message: 'Waiting for capacity', stages }), 'Waiting for capacity');
+  assert.equal(describe({ state: 'RUNNING', message: 'Processing' }), 'Processing');
 });

@@ -68,12 +68,14 @@ The JavaScript methods `startAgentTurn(input)` and `getAgentTurn(id)` use camelC
 
 ## See an asset in 3D
 
-Ask for an existing asset, for example "Show me asset ASSET_ID in 3D". `palatial_preview_asset` shows its finished model in the conversation, where you can drag to rotate it and click, then scroll, to zoom. It is free and changes nothing.
+Ask for an existing asset, for example "Show me asset ASSET_ID in 3D". `palatial_preview_asset` shows its model in the conversation, where you can drag to rotate it and click, then scroll, to zoom. It is free and changes nothing.
+
+While an asset is being built, the preview shows which stage it is at, and shows the model as soon as its colors are ready. It checks every 10 seconds while it is on screen and replaces the model if a later stage improves it.
 
 - It needs a client that displays MCP Apps, such as the Codex desktop app. Codex CLI and Claude Code in a terminal show a link to the asset's page instead.
 - It shows the model only. Joints, simulation and editing stay in the dashboard and `palatial_agent`.
 - The 3D viewer is the dashboard's own, loaded from the site the plugin connects to. Where a client or an organization blocks it, the preview shows a link to the asset's page instead.
-- Models up to 200 MiB are supported. Scenes, and assets that are still being generated, have no preview.
+- Models up to 200 MiB are supported. Scenes have no preview.
 
 ## Archive, unarchive and retry export
 

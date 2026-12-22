@@ -20,7 +20,8 @@ body:not([data-state="shown"]) #stage { visibility: hidden; }
 .actions { position: absolute; inset-inline-end: 16px; bottom: 16px; display: flex; gap: 8px; }
 button { height: 30px; padding: 0 11px; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: #161616; color: #b8b8b5; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 button:hover { border-color: #7a7a77; color: #f4f4f2; }
-#status { position: absolute; inset: 56px 16px; display: grid; place-content: center; margin: 0; color: #b8b8b5; text-align: center; overflow-wrap: anywhere; overflow: auto; font-variant-numeric: tabular-nums; }
+#note { position: absolute; inset-inline-start: 16px; bottom: 16px; max-width: calc(100% - 260px); margin: 0; padding: 6px 11px; border-radius: 8px; background: #161616; color: #b8b8b5; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+#status { position: absolute; inset: 56px 16px; display: grid; place-content: center; margin: 0; color: #b8b8b5; text-align: center; overflow-wrap: anywhere; overflow: auto; white-space: pre-line; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body data-state="loading">
@@ -28,6 +29,7 @@ button:hover { border-color: #7a7a77; color: #f4f4f2; }
 <div id="stage"></div>
 <h1 id="name"></h1>
 <div class="actions"><button id="reset" type="button" hidden>Reset view</button><button id="open" type="button" hidden>Open in Palatial</button></div>
+<p id="note" role="status" hidden></p>
 <p id="status" role="status">Loading the model…</p>
 </main>
 <script type="module">/*VIEW*/</script>
