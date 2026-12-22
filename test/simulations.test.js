@@ -65,6 +65,7 @@ function service({ partSize = 4, dropParts = 0, asleep = 0, holdPut } = {}) {
       upload.state = 'completed';
       return Response.json({ upload_id: id, state: 'completed' });
     }
+    if (tail.endsWith('/start') && state.gateway > 0) { state.gateway--; return new Response('upstream unavailable', { status: 503 }); }
     if (tail.endsWith('/start')) return state.busy ? refuse(409, 'SIMULATION_WORKSPACE_BUSY', { active_task_id: 'sim-other-1' }) : Response.json({ ...state.task, started: true, status: 'running' });
     if (tail.endsWith('/stop')) return Response.json({ ...state.task, status: 'cancelled' });
     if (tail.endsWith('/results')) return Response.json({ task_id: 'sim-api-1234', summary: { replays: 1, finished: 1 }, replays: [{ index: 1, run: 'finished', tracking: 'failed', goal: 'no_goal' }], package: { filename: 'x.zip', bytes: state.zip.length, sha256: sha(state.zip) } });
@@ -166,6 +167,10 @@ test('start needs the explicit yes and the exact plan, and a busy workspace name
   await assert.rejects(api.client.startSimulation(approval), /confirm_spend/);
   assert.equal(api.calls.some(call => call.route.endsWith('/start')), false);
   assert.equal((await api.client.startSimulation({ ...approval, confirm_spend: true })).started, true);
+  api.gateway = 2;
+  assert.equal((await api.client.startSimulation({ ...approval, confirm_spend: true })).started, true);
+  api.gateway = 3;
+  await assert.rejects(api.client.startSimulation({ ...approval, confirm_spend: true }), /HTTP 503/);
   api.busy = true;
   await assert.rejects(api.client.startSimulation({ ...approval, confirm_spend: true }), error => error.toJSON().code === 'SIMULATION_WORKSPACE_BUSY' && error.toJSON().active_task_id === 'sim-other-1');
 });

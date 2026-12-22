@@ -27895,7 +27895,17 @@ async function workspaceOf(client, input2) {
   throw new Error(workspaces.length ? `Pass workspace, one of: ${workspaces.map((item) => `${item.id} (${item.name})`).join(", ")}.` : "This API key has no workspace.");
 }
 var root = (space, id) => `workspaces/${space}/simulation-tasks${id ? `/${encodeURIComponent(id)}` : ""}`;
-var send = (client, route2, body, method = "POST") => client.request(route2, { method, body, structuredErrors: true, timeoutMs: PLANNING_MS });
+async function send(client, route2, body, method = "POST") {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await client.request(route2, { method, body, structuredErrors: true, timeoutMs: PLANNING_MS });
+    } catch (error61) {
+      const lost = error61.transport || error61.status >= 500 && !error61.code;
+      if (!lost || attempt >= 3) throw error61;
+      await client.sleep(seconds(3 * attempt));
+    }
+  }
+}
 async function whileWaking(client, action) {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -29133,7 +29143,7 @@ var PalatialClient = class {
           }
         }
         const denied = typeof payload?.code === "string" && payload.code ? "Access denied" : "Access denied or insufficient credits";
-        const reason = { 400: "Invalid request", 401: "Invalid or expired API key", 403: denied, 404: "Asset or workspace not found", 409: "Request conflicts with asset state", 429: "Rate limit reached" }[response.status] || "Service request failed";
+        const reason = { 400: "Invalid request", 401: "Invalid or expired API key", 403: denied, 404: "Asset or workspace not found", 409: "Request conflicts with asset state", 422: "Request not accepted", 429: "Rate limit reached" }[response.status] || "Service request failed";
         if (route2 === "workspaces" && [401, 403].includes(response.status) && payload?.code === "API_KEY_INVALID") {
           throw withRetryAfter(new PalatialApiError(
             `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run ${cliCommand()} login in your terminal.`,

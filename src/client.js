@@ -529,7 +529,7 @@ export class PalatialClient {
         }
         // Credit refusals carry their own code and are handled below, so only a 403 without a code can still mean either.
         const denied = typeof payload?.code === 'string' && payload.code ? 'Access denied' : 'Access denied or insufficient credits';
-        const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: denied, 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
+        const reason = { 400: 'Invalid request', 401: 'Invalid or expired API key', 403: denied, 404: 'Asset or workspace not found', 409: 'Request conflicts with asset state', 422: 'Request not accepted', 429: 'Rate limit reached' }[response.status] || 'Service request failed';
         if (route === 'workspaces' && [401, 403].includes(response.status) && payload?.code === 'API_KEY_INVALID') {
           throw withRetryAfter(new PalatialApiError(
             `Invalid workspace API key (HTTP ${response.status}). Check PALATIAL_API_KEY if set, or run ${cliCommand()} login in your terminal.`,

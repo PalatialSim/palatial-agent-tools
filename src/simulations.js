@@ -52,7 +52,20 @@ async function workspaceOf(client, input) {
   throw new Error(workspaces.length ? `Pass workspace, one of: ${workspaces.map(item => `${item.id} (${item.name})`).join(', ')}.` : 'This API key has no workspace.');
 }
 const root = (space, id) => `workspaces/${space}/simulation-tasks${id ? `/${encodeURIComponent(id)}` : ''}`;
-const send = (client, route, body, method = 'POST') => client.request(route, { method, body, structuredErrors: true, timeoutMs: PLANNING_MS });
+/**
+ * Every simulation request can be repeated: the server answers a repeat with the same draft, run or upload, and an
+ * edit names its revision. So a lost answer, or a gateway error without a code of ours, is sent again.
+ */
+async function send(client, route, body, method = 'POST') {
+  for (let attempt = 1; ; attempt++) {
+    try { return await client.request(route, { method, body, structuredErrors: true, timeoutMs: PLANNING_MS }); }
+    catch (error) {
+      const lost = error.transport || (error.status >= 500 && !error.code);
+      if (!lost || attempt >= 3) throw error;
+      await client.sleep(seconds(3 * attempt));
+    }
+  }
+}
 
 /** The simulation service sleeps when idle. Creating and planning are safe to repeat while it wakes up. */
 async function whileWaking(client, action) {
