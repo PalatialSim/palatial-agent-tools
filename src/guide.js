@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { isNewer } from './update.js';
 import { VERSION } from './version.js';
+import { SHIPPED_FILES } from './shipped-skill-files.js';
 
 // One copy of the guidance ships in the package. The Claude Code skill and
 // `palatial-agent guide` both read these files, so the two delivery paths can
@@ -13,9 +13,6 @@ import { VERSION } from './version.js';
 export const SKILL_NAME = 'palatial';
 const OWNER = '@palatial/agent-tools';
 const OWNER_FILE = '.palatial-agent-tools.json';
-// SHA-256 of every guidance file shipped up to 0.1.21. Copies made before the ownership marker, or
-// copied from the repository, are recognized by content. Later copies carry the marker instead.
-const SHIPPED_FILES = JSON.parse(readFileSync(new URL('./shipped-skill-files.json', import.meta.url), 'utf8'));
 const SKILL_ROOT = new URL('../skills/palatial/', import.meta.url);
 
 export const GUIDE_TOPICS = [

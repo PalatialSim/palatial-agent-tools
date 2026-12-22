@@ -1,0 +1,20 @@
+{
+  "name": "palatial",
+  "interface": {
+    "displayName": "Palatial"
+  },
+  "plugins": [
+    {
+      "name": "palatial",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

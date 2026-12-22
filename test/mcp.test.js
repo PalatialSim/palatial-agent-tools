@@ -20,29 +20,30 @@ async function connect(t, clientFactory) {
   return client;
 }
 
-const TOOL_NAMES = ['palatial_agent', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export',
+const TOOL_NAMES = ['palatial_check_connection', 'palatial_agent', 'palatial_archive_asset', 'palatial_unarchive_asset', 'palatial_retry_export',
   'palatial_create_scene', 'palatial_get_scene', 'palatial_message_scene', 'palatial_stop_scene', 'palatial_download_scene'];
 
 test('MCP advertises the native intent tool and the direct asset lifecycle tools', async t => {
   const client = await connect(t, async () => ({}));
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map(tool => tool.name), TOOL_NAMES);
-  assert.ok(tools[0].inputSchema.properties.request_id);
-  assert.equal(tools[0].inputSchema.required?.includes('request_id') ?? false, false);
-  assert.equal(tools[0].annotations.idempotentHint, false);
-  assert.ok(tools[0].inputSchema.properties.turn_id);
-  for (const field of ['execution', 'max_tokens', 'answer', 'selection', 'confirmation', 'intent']) assert.equal(tools[0].inputSchema.properties[field], undefined);
+  const agent = tools.find(tool => tool.name === 'palatial_agent');
+  assert.ok(agent.inputSchema.properties.request_id);
+  assert.equal(agent.inputSchema.required?.includes('request_id') ?? false, false);
+  assert.equal(agent.annotations.idempotentHint, false);
+  assert.ok(agent.inputSchema.properties.turn_id);
+  for (const field of ['execution', 'max_tokens', 'answer', 'selection', 'confirmation', 'intent']) assert.equal(agent.inputSchema.properties[field], undefined);
   assert.equal((await client.callTool({ name: 'palatial_create_asset', arguments: {} })).isError, true);
   assert.equal((await client.callTool({ name: 'palatial_doctor', arguments: {} })).isError, true);
   assert.match(client.getInstructions(), /always executes unattended/);
-  for (const text of [client.getInstructions(), tools[0].description]) {
+  for (const text of [client.getInstructions(), agent.description]) {
     assert.match(text, /statusView.actions/);
     assert.match(text, /CHECK_SOURCE/);
     assert.match(text, /MODEL_EDIT/);
   }
   assert.match(client.getInstructions(), /validation-playback/);
   assert.match(client.getInstructions(), /signed quote/);
-  assert.match(tools[0].description, /stage ownership/);
+  assert.match(agent.description, /stage ownership/);
   const message = tools.find(tool => tool.name === 'palatial_message_scene');
   assert.match(message.description, /relayed to its director/);
   assert.match(message.description, /continue: the scene ended.*requires confirm_spend=true/);

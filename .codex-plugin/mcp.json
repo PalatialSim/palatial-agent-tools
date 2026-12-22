@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "palatial": {
+      "command": "node",
+      "args": [
+        "dist/palatial-agent.mjs",
+        "mcp"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "PALATIAL_API_KEY",
+        "PALATIAL_API_URL",
+        "XDG_CONFIG_HOME"
+      ]
+    }
+  }
+}
