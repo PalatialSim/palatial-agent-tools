@@ -111,7 +111,7 @@ Requires Node.js 22 or newer and a Palatial workspace API key. Generation charge
 The plugin installs the MCP server and the Palatial skill together. Save your workspace key once, then add the plugin to the client you use:
 
 ```sh
-npx --yes https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.25/palatial-agent-tools-0.1.25.tgz login
+npx --yes https://github.com/PalatialSim/palatial-agent-tools/releases/latest/download/palatial-agent-tools.tgz login
 ```
 
 | | Codex | Claude Code |

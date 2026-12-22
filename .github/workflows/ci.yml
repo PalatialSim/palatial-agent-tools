@@ -65,4 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ steps.package.outputs.package }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" "$PACKAGE" "$PACKAGE.sha256" --title "$RELEASE_TAG" --notes-file CHANGELOG.md
+        # The unversioned copy gives the Dashboard and docs one address that always serves the latest release.
+        run: |
+          cp "$PACKAGE" palatial-agent-tools.tgz
+          gh release create "$RELEASE_TAG" "$PACKAGE" "$PACKAGE.sha256" palatial-agent-tools.tgz --title "$RELEASE_TAG" --notes-file CHANGELOG.md
