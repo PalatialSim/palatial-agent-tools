@@ -4,7 +4,7 @@ Palatial's thin JavaScript/CLI client and MCP server. Generation, planning, prov
 
 ## One native Agent entry
 
-Package **0.1.26** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
+Package **0.1.27** exposes the MCP tool `palatial_agent` for asset intent, plus a free connection check, a free 3D preview, three direct asset lifecycle tools and five scene generation tools (see below). It connects to `https://dashboard.palatial.cloud/api/v1/external/` by default with a Palatial workspace API key.
 
 The native Agent handles Palatial asset creation, configuration, modification, recovery, status and delivery. It reads the user's intent and existing project data. Unrelated tasks are refused. The public path always executes unattended: the server chooses supported routes, preferences, references and justified dimension estimates, and executes through shared owning services. No caller execution policy, token ceiling, answers, selections or confirmation messages exist.
 
@@ -65,6 +65,18 @@ Choose a `request_id` before submitting and keep it. Every receipt and every err
 - Automatic recovery inside one call is off unless the host's tool-call limit is configured: `PALATIAL_HOST_TIMEOUT_MS` for the MCP server, or the `hostTimeoutMs` client option (an outer deadline for library callers). It then applies only to Agent turn POSTs with a caller-supplied ID: an identical JSON send is replayed after a connection failure, timeout, 502, 503 or 504 (honoring `Retry-After` on `503 RUN_RETRY_STARTING`), and a lost multipart response is checked through the saved digest manifest. All turn POSTs of one call, including manifests and the one allowed file resend, share a ceiling of four sends and a 120 s turn-phase budget that ends 10 s before the host limit. File hashing, reservation and part transfer keep their own progress timers and do not use the turn budget. Without a configured limit each turn is sent once. Other routes (automatic create, Variant batches, scenes, source reservation) are never replayed automatically.
 
 The JavaScript methods `startAgentTurn(input)` and `getAgentTurn(id)` use camelCase JSON (`requestId` is optional; when omitted the client generates one per call and returns it as `request_id`) over `POST agent` (new asset), `POST assets/:assetId/agent` (existing asset, sent automatically when `assetId` is set) and `GET agent/:id`; method names do not introduce an alternate HTTP path. The old `agent/turns` path has no alias.
+
+## See an asset in 3D
+
+Ask for an existing asset, for example "Show me asset ASSET_ID in 3D". `palatial_preview_asset` shows its model in the conversation, where you can drag to rotate it and click, then scroll, to zoom. It is free and changes nothing.
+
+While an asset is being built, the preview shows what is being done, and shows the model as soon as Palatial has a colored one. Some builds deliver every stage together, so their model appears at the end. It checks every 10 seconds while it is on screen and replaces the model if a later stage improves it.
+
+- It needs a client that displays MCP Apps, such as the Claude and Codex desktop apps. Codex CLI and Claude Code in a terminal show a link to the asset's page instead.
+- It shows the model only. Joints, simulation and editing stay in the dashboard and `palatial_agent`.
+- The 3D viewer is the dashboard's own, loaded from the site the plugin connects to. Where a client or an organization blocks it, the preview shows a link to the asset's page instead.
+- Some assets with joints from before September 2026 have a model file that does not say where the parts belong. The preview does not draw those; it says so and links to the asset's page.
+- Models up to 200 MiB are supported. Scenes have no preview.
 
 ## Archive, unarchive and retry export
 
@@ -131,7 +143,7 @@ If you registered Palatial with `palatial-agent setup` before, remove that regis
 ### Command line and manual registration
 
 ```sh
-npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.26/palatial-agent-tools-0.1.26.tgz
+npm install --global https://github.com/PalatialSim/palatial-agent-tools/releases/download/v0.1.27/palatial-agent-tools-0.1.27.tgz
 palatial-agent login
 palatial-agent doctor
 palatial-agent setup --client codex

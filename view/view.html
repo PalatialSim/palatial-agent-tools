@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palatial 3D preview</title>
+<style>
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { color-scheme: dark; }
+body { margin: 0; background: #030303; color: #f4f4f2; font: 14px/1.45 "Host Grotesk", system-ui, sans-serif; }
+main { position: relative; height: var(--height, 280px); }
+body[data-full="true"] main { height: 100vh; }
+#stage { position: absolute; inset: 0; cursor: grab; }
+#stage:active { cursor: grabbing; }
+body:not([data-state="shown"]) #stage { visibility: hidden; }
+:focus-visible { outline: none; }
+body[data-keyboard] :focus-visible { outline: 1px solid #cbff36; outline-offset: -1px; }
+/* The viewer draws its axes in the top right corner. */
+#name { position: absolute; inset-inline: 16px 112px; top: 16px; margin: 0; font: inherit; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.actions { position: absolute; inset-inline-end: 16px; bottom: 16px; display: flex; gap: 8px; }
+button { height: 30px; padding: 0 11px; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: #161616; color: #b8b8b5; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+button:hover { border-color: #7a7a77; color: #f4f4f2; }
+#note { position: absolute; inset-inline-start: 16px; bottom: 16px; max-width: calc(100% - 260px); margin: 0; padding: 6px 11px; border-radius: 8px; background: #161616; color: #b8b8b5; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+#status { position: absolute; inset: 56px 16px; display: grid; place-content: center; margin: 0; color: #b8b8b5; text-align: center; overflow-wrap: anywhere; overflow: auto; white-space: pre-line; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body data-state="loading">
+<main>
+<div id="stage"></div>
+<h1 id="name"></h1>
+<div class="actions"><button id="reset" type="button" hidden>Reset view</button><button id="open" type="button" hidden>Open in Palatial</button></div>
+<p id="note" role="status" hidden></p>
+<p id="status" role="status">Loading the model…</p>
+</main>
+<script type="module">/*VIEW*/</script>
+</body>
+</html>
