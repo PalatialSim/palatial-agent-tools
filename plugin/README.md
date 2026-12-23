@@ -26,7 +26,7 @@ npx --yes https://github.com/PalatialSim/palatial-agent-tools/releases/latest/do
 
 Then start a new session and ask: "Check that Palatial is connected." The check is free and starts nothing.
 
-To look at an asset, ask "Show me this asset in 3D." The preview is free and opens in the conversation in clients that display MCP Apps, such as the Codex desktop app. While an asset is being built, it shows the progress, and the model as soon as its colors are ready.
+To look at an asset, ask "Show me this asset in 3D." The preview is free and opens in the conversation in clients that display MCP Apps, such as the Claude and Codex desktop apps. While an asset is being built, it shows the progress, and the model as soon as its colors are ready.
 
 Creating or changing assets uses tokens from your Palatial workspace. See the [guide](https://docs.palatial.cloud/integrations/codex-claude-code/).
 
